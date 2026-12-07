@@ -748,7 +748,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends fonts-noto-core fontconfig
           fc-cache -f
-      - run: npm install --no-audit --no-fund
+      - run: npm install --no-audit --no-fund --legacy-peer-deps
       - name: Run 6-stage Bilaspur YouTube-to-WordPress autopilot
         env:
           GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}

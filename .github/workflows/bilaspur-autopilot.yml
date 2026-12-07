@@ -1,0 +1,108 @@
+name: Bilaspur News YouTube to WordPress Autopilot
+
+on:
+  schedule:
+    # Runs automatically every 2 hours
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Execution mode (publish to WordPress or dry-run preview)'
+        required: true
+        default: 'publish'
+        type: choice
+        options:
+          - publish
+          - dry-run
+      wp_status:
+        description: 'WordPress post status when mode is publish'
+        required: true
+        default: 'publish'
+        type: choice
+        options:
+          - publish
+          - draft
+      max_videos:
+        description: 'Maximum fresh videos to process (1-10)'
+        required: true
+        default: '5'
+        type: string
+      query:
+        description: 'YouTube news search query'
+        required: false
+        default: 'Bilaspur Chhattisgarh news today'
+        type: string
+      writer_engine:
+        description: 'Article writer model'
+        required: true
+        default: 'nvidia-minimax-m3.1-flash'
+        type: choice
+        options:
+          - nvidia-minimax-m3.1-flash
+          - gemini-4-hydrogen
+          - gemini-3.1-flash-lite
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bilaspur-news-autopilot
+  cancel-in-progress: false
+
+jobs:
+  fetch-convert-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Devanagari fonts for 1200x675 news banners
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-core fontconfig
+          fc-cache -f
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run 6-stage Bilaspur YouTube-to-WordPress autopilot
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          AUTOPILOT_MODE: ${{ inputs.mode || 'publish' }}
+          WP_STATUS: ${{ inputs.wp_status || 'publish' }}
+          MAX_VIDEOS: ${{ inputs.max_videos || '5' }}
+          YT_QUERY: ${{ inputs.query || 'Bilaspur Chhattisgarh news today' }}
+          YT_TIMEFRAME: '24h'
+          WRITER_ENGINE: ${{ inputs.writer_engine || 'nvidia-minimax-m3.1-flash' }}
+          OUTPUT_LANGUAGE: 'Hindi'
+          UPLOAD_FEATURED_MEDIA: 'true'
+          EDIT_FEATURED_IMAGE: 'true'
+          EMBED_YOUTUBE_VIDEO: 'false'
+          USE_SEARCH_GROUNDING: 'true'
+        run: npm run autopilot
+
+      - name: Commit updated deduplication log
+        if: always()
+        run: |
+          if [ -f data/published-videos.json ] && [ -n "$(git status --porcelain data/published-videos.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/published-videos.json
+            git commit -m "chore: update published videos log [skip ci]"
+            git push
+          else
+            echo "No new published video IDs to commit."
+          fi

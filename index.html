@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bilaspur News YouTube-to-WordPress Automation Studio</title>
+    <meta name="description" content="Automated pipeline fetching Bilaspur Chhattisgarh YouTube news, transcribing and converting to professional articles with Gemini AI, and publishing to WordPress." />
+    <meta property="og:title" content="Bilaspur News YouTube-to-WordPress Automation Studio" />
+    <meta property="og:description" content="Automated pipeline fetching Bilaspur Chhattisgarh YouTube news, transcribing and converting to professional articles with Gemini AI, and publishing to WordPress." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Mukta:wght@500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Tiro+Devanagari+Hindi:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+          if (desc && desc.configurable && desc.get && !desc.set) {
+            Object.defineProperty(window, 'fetch', {
+              get: desc.get,
+              set: function () {},
+              enumerable: desc.enumerable,
+              configurable: true,
+            });
+          }
+        } catch (_e) {}
+        window.addEventListener(
+          'error',
+          function (event) {
+            var file = event && event.filename ? String(event.filename) : '';
+            if (file.indexOf('chrome-extension://') === 0) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

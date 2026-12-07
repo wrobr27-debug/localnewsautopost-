@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+:root {
+  --lnb-red: #B51F2B;
+  --lnb-red-dark: #961822;
+  --lnb-navy: #172B4D;
+  --lnb-ink: #20242A;
+  --lnb-muted: #697386;
+  --lnb-line: #DDE1E7;
+  --lnb-soft: #F6F7F9;
+  --lnb-card: #FBFCFD;
+}
+
+@theme {
+  --font-sans: "Noto Sans Devanagari", "Mukta", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-serif: "Tiro Devanagari Hindi", "Noto Sans Devanagari", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--lnb-soft);
+    color: var(--lnb-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Bilaspur News YouTube-to-WordPress Automation Studio",
+  "description": "Automated pipeline fetching Bilaspur Chhattisgarh YouTube news, transcribing and converting to professional articles with Gemini AI, publishing to WordPress, and generating GitHub Actions workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

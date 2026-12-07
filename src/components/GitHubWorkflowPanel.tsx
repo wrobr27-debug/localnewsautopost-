@@ -773,9 +773,35 @@ ${usesNvidia ? `          NVIDIA_API_KEY: \${{ secrets.NVIDIA_API_KEY }}\n` : ''
           if [ -f data/published-videos.json ] && [ -n "$(git status --porcelain data/published-videos.json)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add data/published-videos.json
-            git commit -m "chore: update published videos log [skip ci]"
-            git push
+            BRANCH="\${GITHUB_REF_NAME:-main}"
+            cp data/published-videos.json /tmp/published-videos-local.json
+            PUSHED=false
+            for attempt in 1 2 3; do
+              git fetch origin "$BRANCH"
+              git reset --hard "origin/$BRANCH"
+              node -e '
+                const fs = require("fs");
+                const remote = fs.existsSync("data/published-videos.json")
+                  ? JSON.parse(fs.readFileSync("data/published-videos.json", "utf8"))
+                  : {};
+                const local = JSON.parse(fs.readFileSync("/tmp/published-videos-local.json", "utf8"));
+                fs.mkdirSync("data", { recursive: true });
+                fs.writeFileSync("data/published-videos.json", JSON.stringify({ ...remote, ...local }, null, 2) + "\\n");
+              '
+              if [ -n "$(git status --porcelain data/published-videos.json)" ]; then
+                git add data/published-videos.json
+                git commit -m "chore: update published videos log [skip ci]"
+                if git push origin "HEAD:$BRANCH"; then
+                  PUSHED=true
+                  break
+                fi
+                sleep 2
+              else
+                PUSHED=true
+                break
+              fi
+            done
+            [ "$PUSHED" = "true" ] || exit 1
           fi
 `;
   }, [

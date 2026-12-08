@@ -2,8 +2,10 @@ name: Bilaspur News YouTube to WordPress Autopilot
 
 on:
   schedule:
-    # Runs automatically every 2 hours
-    - cron: '0 */2 * * *'
+    # Off-peak minute (:23) avoids GitHub Actions :00 cron queue drops
+    - cron: '23 */2 * * *'
+  repository_dispatch:
+    types: [run-autopilot]
   workflow_dispatch:
     inputs:
       mode:

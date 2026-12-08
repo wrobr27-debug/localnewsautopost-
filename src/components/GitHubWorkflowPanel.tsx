@@ -53,7 +53,7 @@ export function GitHubWorkflowPanel({
   onLoadResultIntoStudio,
   onGoToWordPress,
 }: GitHubWorkflowPanelProps) {
-  const [schedule, setSchedule] = useState('0 */2 * * *');
+  const [schedule, setSchedule] = useState('23 */2 * * *');
   const [intervalMinutes, setIntervalMinutes] = useState(120);
   const [schedulerMode, setSchedulerMode] = useState<'dry-run' | 'publish'>(
     'dry-run'
@@ -1603,9 +1603,9 @@ ${usesNvidia ? `          NVIDIA_API_KEY: \${{ secrets.NVIDIA_API_KEY }}\n` : ''
                 onChange={(e) => setSchedule(e.target.value)}
                 className="px-2 py-1 text-xs bg-white border border-slate-300 rounded text-slate-900"
               >
-                <option value="0 */2 * * *">0 */2 * * *</option>
-                <option value="0 */4 * * *">0 */4 * * *</option>
-                <option value="0 */6 * * *">0 */6 * * *</option>
+                <option value="23 */2 * * *">23 */2 * * *</option>
+                <option value="23 */4 * * *">23 */4 * * *</option>
+                <option value="23 */6 * * *">23 */6 * * *</option>
                 <option value="30 1 * * *">30 1 * * *</option>
               </select>
             </div>

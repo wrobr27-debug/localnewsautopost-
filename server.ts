@@ -335,28 +335,34 @@ function deriveEditorialPhotoQueries(
   const combined = `${headline || ''} ${category || ''} ${fk} ${pq}`.toLowerCase();
   if (/ट्रेन|रेल|railway|train|स्टेशन|station|एक्सप्रेस|पैसेंजर|मेमू/.test(combined)) {
     queries.push('Indian Railways train station platform', 'Indian Railways passenger train');
+  } else if (/शादी|विवाह|रिसेप्शन|समारोह|wedding|reception|dharmendra pradhan/.test(combined)) {
+    queries.push('Dharmendra Pradhan politician India', 'Indian cultural reception ceremony stage');
+  } else if (/मंदिर|पूजा|कलश|यात्रा|मां|temple|puja|festival|jain|जैन/.test(combined)) {
+    queries.push('Hindu temple festival Kalash Yatra India', 'Indian religious procession temple');
+  } else if (/नक्सल|मुठभेड़|समर्पण|सीआरपीएफ|naxal|maoist|surrender|kanker|bastar/.test(combined)) {
+    queries.push('Chhattisgarh police CRPF security forces', 'Bastar Chhattisgarh forest road');
+  } else if (/पीडीएस|राशन|चावल|धान|खाद्य|pds|rice|ration|grain/.test(combined)) {
+    queries.push('rice bags warehouse storage India', 'paddy procurement center India');
+  } else if (/पीलिया|jaundice|दूषित|हॉस्टल|छात्रावास|अस्पताल|स्वास्थ्य|डॉक्टर|मरीज|मेडिकल|hospital|health/.test(combined)) {
+    queries.push('Government hospital India building', 'hospital ward doctors India');
   } else if (/नगर निगम|निगम|अतिक्रमण|encroachment|municipal|corporation|smart city|स्मार्ट सिटी|कलेक्टर/.test(combined)) {
-    queries.push('Indian municipal building city street', 'Chhattisgarh government office building');
-  } else if (/अस्पताल|स्वास्थ्य|डॉक्टर|मरीज|मेडिकल|पीलिया|पानी|हॉस्टल|दूषित|hospital|health|jaundice|water/.test(combined)) {
-    queries.push('Government hospital India building', 'hospital corridor medical India');
+    queries.push('Bilaspur Municipal Corporation India', 'Chhattisgarh government office building');
   } else if (/हाईवे|सड़क|चक्काजाम|यातायात|ट्रैफिक|बस|highway|road|traffic|accident|हादसा/.test(combined)) {
     queries.push('National Highway India road', 'Indian highway traffic');
   } else if (/हाईकोर्ट|न्यायालय|अदालत|कोर्ट|court|judge|फैसला/.test(combined)) {
-    queries.push('High Court Bilaspur', 'High Court India building');
-  } else if (/स्कूल|कॉलेज|छात्र|परीक्षा|शिक्षा|विश्वविद्यालय|school|college|exam/.test(combined)) {
-    queries.push('India university campus building', 'classroom school India');
+    queries.push('Chhattisgarh High Court Bilaspur', 'High Court India building');
+  } else if (/स्कूल|कॉलेज|छात्र|परीक्षा|शिक्षा|विश्वविद्यालय|school|college|exam|cgpsc/.test(combined)) {
+    queries.push('India university campus building', 'civil services exam hall India');
   } else if (/पुलिस|अपराध|गिरफ्तार|थाना|हत्या|चोरी|police|crime|arrest/.test(combined)) {
     queries.push('India police patrol vehicle', 'Indian police station');
-  } else if (/धान|किसान|खेत|मंडी|कृषि|बारिश|मौसम|farmer|agriculture|monsoon/.test(combined)) {
-    queries.push('paddy field India agriculture', 'Chhattisgarh rural agriculture');
   } else if (/कोयला|बिजली|एसईसीएल|उद्योग|खदान|coal|power|electricity/.test(combined)) {
     queries.push('coal mine India industrial', 'power plant India');
   } else if (/क्रिकेट|खेल|मैच|ट्रॉफी|स्टेडियम|cricket|match|sports/.test(combined)) {
     queries.push('cricket match stadium India', 'cricket pitch ground');
   } else if (/बैंक|व्यापार|बाजार|रुपये|करोड़|निवेश|bank|market|business/.test(combined)) {
     queries.push('Reserve Bank of India building', 'Indian city commercial market');
-  } else if (/चुनाव|विधानसभा|सरपंच|पंचायत|राजनीति|मुख्यमंत्री|मंत्री/.test(combined)) {
-    queries.push('Chhattisgarh government building Raipur', 'Indian government office building');
+  } else if (/चुनाव|विधानसभा|सरपंच|पंचायत|राजनीति|मुख्यमंत्री|मंत्री|election/.test(combined)) {
+    queries.push('Indian municipal election polling', 'Chhattisgarh Vidhan Sabha Raipur');
   }
 
   queries.push('Bilaspur Chhattisgarh', 'Raipur Chhattisgarh city');
@@ -375,12 +381,238 @@ function stripArtistHtml(raw?: string): string {
     .slice(0, 38);
 }
 
+interface InVideoFrameCandidate {
+  slot: string;
+  photoKey: string;
+  buffer: Buffer;
+  widthHint: number;
+}
+
+async function fetchInVideoFrameCandidates(params: {
+  videoId?: string;
+  thumbnailUrl?: string;
+  excludePhotoKeys?: Set<string>;
+}): Promise<InVideoFrameCandidate[]> {
+  const { videoId, thumbnailUrl, excludePhotoKeys } = params;
+  const results: InVideoFrameCandidate[] = [];
+
+  if (videoId) {
+    // 1, 2, 3 are true frames captured from ~25%, 50%, 75% INSIDE the video timeline
+    const slotGroups: Array<{
+      slot: string;
+      urls: Array<{ url: string; widthHint: number }>;
+    }> = [
+      {
+        slot: 'frame2',
+        urls: [
+          { url: `https://i.ytimg.com/vi/${videoId}/maxres2.jpg`, widthHint: 1280 },
+          { url: `https://i.ytimg.com/vi/${videoId}/sd2.jpg`, widthHint: 640 },
+          { url: `https://i.ytimg.com/vi/${videoId}/hq2.jpg`, widthHint: 480 },
+        ],
+      },
+      {
+        slot: 'frame1',
+        urls: [
+          { url: `https://i.ytimg.com/vi/${videoId}/maxres1.jpg`, widthHint: 1280 },
+          { url: `https://i.ytimg.com/vi/${videoId}/sd1.jpg`, widthHint: 640 },
+          { url: `https://i.ytimg.com/vi/${videoId}/hq1.jpg`, widthHint: 480 },
+        ],
+      },
+      {
+        slot: 'frame3',
+        urls: [
+          { url: `https://i.ytimg.com/vi/${videoId}/maxres3.jpg`, widthHint: 1280 },
+          { url: `https://i.ytimg.com/vi/${videoId}/sd3.jpg`, widthHint: 640 },
+          { url: `https://i.ytimg.com/vi/${videoId}/hq3.jpg`, widthHint: 480 },
+        ],
+      },
+    ];
+
+    const fetched = await Promise.all(
+      slotGroups.map(async (group): Promise<InVideoFrameCandidate | null> => {
+        const photoKey = `yt:${videoId}:${group.slot}`;
+        if (excludePhotoKeys?.has(photoKey)) return null;
+        for (const variant of group.urls) {
+          try {
+            const c = new AbortController();
+            const t = setTimeout(() => c.abort(), 5000);
+            const r = await fetch(variant.url, {
+              headers: { 'User-Agent': BROWSER_UA },
+              signal: c.signal,
+            }).finally(() => clearTimeout(t));
+            if (!r.ok) continue;
+            const buf = Buffer.from(await r.arrayBuffer());
+            if (buf.length < 8_000) continue;
+            return {
+              slot: group.slot,
+              photoKey,
+              buffer: buf,
+              widthHint: variant.widthHint,
+            };
+          } catch {
+            // Try smaller variant
+          }
+        }
+        return null;
+      })
+    );
+
+    for (const item of fetched) {
+      if (item) results.push(item);
+    }
+  }
+
+  // Backup cover thumbnail ONLY if in-video frames couldn't be retrieved or were all used
+  if (results.length === 0 && (videoId || thumbnailUrl)) {
+    const coverKey = videoId ? `yt:${videoId}:cover` : `thumb:${thumbnailUrl}`;
+    if (!excludePhotoKeys?.has(coverKey)) {
+      const coverUrls = [
+        ...(videoId
+          ? [
+              `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+              `https://i.ytimg.com/vi/${videoId}/sddefault.jpg`,
+              `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            ]
+          : []),
+        ...(thumbnailUrl ? [thumbnailUrl] : []),
+      ];
+      for (const u of Array.from(new Set(coverUrls))) {
+        try {
+          const c = new AbortController();
+          const t = setTimeout(() => c.abort(), 5000);
+          const r = await fetch(u, {
+            headers: { 'User-Agent': BROWSER_UA },
+            signal: c.signal,
+          }).finally(() => clearTimeout(t));
+          if (!r.ok) continue;
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length < 8_000) continue;
+          results.push({
+            slot: 'cover',
+            photoKey: coverKey,
+            buffer: buf,
+            widthHint: u.includes('maxres') ? 1280 : 640,
+          });
+          break;
+        } catch {
+          // Try next
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+async function pickBestVisualCandidateWithVision(params: {
+  candidates: Array<{ buffer: Buffer; label: string }>;
+  headline: string;
+  focusKeyword?: string;
+  category?: string;
+  sourceKind: 'video_frames' | 'wikimedia_photos';
+}): Promise<{ bestIndex: number; cropEdges: boolean; reason: string } | null> {
+  if (!process.env.GEMINI_API_KEY?.trim() || params.candidates.length === 0) {
+    return null;
+  }
+  try {
+    const ai = getAiClient();
+    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+    for (let i = 0; i < params.candidates.length; i++) {
+      const item = params.candidates[i];
+      parts.push({ text: `Candidate ${i + 1} (${item.label}):` });
+      parts.push({
+        inlineData: {
+          mimeType: 'image/jpeg',
+          data: item.buffer.toString('base64'),
+        },
+      });
+    }
+
+    const promptText =
+      params.sourceKind === 'video_frames'
+        ? `You are Photo Editor for Local News Bilaspur.
+Story Headline: ${params.headline}
+Focus Topic: ${params.focusKeyword || ''} (${params.category || 'बिलासपुर'})
+
+Inspect these ${params.candidates.length} frames captured from INSIDE the YouTube news video.
+Pick the SINGLE cleanest, most realistic, story-relevant frame for a news article banner.
+Rules:
+- PREFER real-world field footage, people/officials, locations, crowds, buildings, trains, or clean press visuals matching this story.
+- REJECT blank screens, pure subscribe/end-cards, pure channel-logo slates, or frames whose center subject is buried under giant red/yellow clickbait headlines.
+- Set cropEdges=true if the chosen frame has TV channel corner watermarks or bottom breaking-news ticker bars that should be cropped off edges before placing in our website template.
+- If NONE of the frames are usable (all are solid logo/text slates or broken), return bestIndex: 0.
+Return JSON: { bestIndex: integer (0..${params.candidates.length}), cropEdges: boolean, reason: short 1-sentence reason }`
+        : `You are Photo Editor for Local News Bilaspur.
+Story Headline: ${params.headline}
+Focus Topic: ${params.focusKeyword || ''} (${params.category || 'बिलासपुर'})
+
+Inspect these ${params.candidates.length} candidate Wikimedia Commons photos.
+Pick ONLY a photo that genuinely looks visually relevant, modern, real, and appropriate for THIS Indian regional news story.
+Rules:
+- REJECT irrelevant foreign conference slides, off-topic portraits, old black-and-white historical scans, maps, charts, or completely unrelated scenes!
+- If NONE of the candidates truly fit the story visually, return bestIndex: 0.
+Return JSON: { bestIndex: integer (0..${params.candidates.length}), cropEdges: boolean (always false for clean Wikimedia), reason: short 1-sentence reason }`;
+
+    parts.push({ text: promptText });
+
+    const models: Array<'gemini-3.5-flash-lite' | 'gemini-4-hydrogen'> = [
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
+    ];
+    for (const model of models) {
+      try {
+        const resp = await ai.models.generateContent({
+          model,
+          contents: { parts },
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                bestIndex: { type: Type.INTEGER },
+                cropEdges: { type: Type.BOOLEAN },
+                reason: { type: Type.STRING },
+              },
+              required: ['bestIndex', 'cropEdges', 'reason'],
+            },
+          },
+        });
+        const parsed = JSON.parse((resp.text ?? '{}').trim()) as {
+          bestIndex?: number;
+          cropEdges?: boolean;
+          reason?: string;
+        };
+        const idx = Number(parsed.bestIndex);
+        if (Number.isFinite(idx) && idx >= 0 && idx <= params.candidates.length) {
+          return {
+            bestIndex: idx,
+            cropEdges: Boolean(parsed.cropEdges),
+            reason: String(parsed.reason || '').trim(),
+          };
+        }
+      } catch {
+        // try next model
+      }
+    }
+  } catch {
+    // Graceful fallback when vision is unavailable
+  }
+  return null;
+}
+
 async function fetchCleanEditorialPhoto(params: {
   photoSearchQuery?: string;
   category?: string;
   headline?: string;
   focusKeyword?: string;
-}): Promise<{ buffer: Buffer; credit: string; matchedQuery?: string } | null> {
+  excludePhotoKeys?: Set<string>;
+}): Promise<{
+  buffer: Buffer;
+  credit: string;
+  matchedQuery?: string;
+  photoKey: string;
+  visionReason?: string;
+} | null> {
   const queries = deriveEditorialPhotoQueries(
     params.photoSearchQuery,
     params.category,
@@ -389,21 +621,39 @@ async function fetchCleanEditorialPhoto(params: {
   );
   const headlineLower = (params.headline || '').toLowerCase();
   const isNationalLeaderStory =
-    /प्रधानमंत्री|मोदी|narendra|modi|अमित शाह|राष्ट्रपति|समारोह|रैली/.test(
+    /प्रधानमंत्री|मोदी|narendra|modi|अमित शाह|राष्ट्रपति|समारोह|रैली|धर्मेंद्र प्रधान|dharmendra pradhan/.test(
       headlineLower
     );
+  const isInternationalBeat = /(दुनिया|world|international|usa|russia|ukraine|iran|israel)/i.test(
+    `${params.category || ''} ${params.headline || ''}`
+  );
   const skipTitleRegex =
-    /(logo|flag|map|locator|coat_of_arms|emblem|diagram|chart|graph|signature|seal|stamp|icon|symbol|poster|banner|cover|newspaper|screenshot|portrait|headshot)/i;
+    /(logo|flag|map|locator|coat_of_arms|emblem|diagram|chart|graph|signature|seal|stamp|icon|symbol|poster|banner|cover|newspaper|screenshot|portrait|headshot|monochrome|19\d\d|18\d\d|19[0-8]\d)/i;
   const skipPoliticianEventRegex =
     /(prime_minister|pmo|narendra_modi|modi|amit_shah|press_conference|inaugurat|felicitat|rally|ceremony|award_ceremony|podium|selfie|garland)/i;
   const skipCreditRegex =
     /(prime minister'?s office|press information bureau|\bpib\b)/i;
 
+  const genericStopTokens = new Set([
+    'india', 'indian', 'chhattisgarh', 'bilaspur', 'raipur', 'city', 'news',
+    'building', 'office', 'photo', 'image', 'jpg', 'jpeg', 'png', 'file',
+    'today', 'report', 'local', 'state', 'district', 'with', 'from', 'that',
+  ]);
+  const storyTokens = Array.from(
+    new Set(
+      `${params.photoSearchQuery || ''} ${params.focusKeyword || ''}`
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 3 && !genericStopTokens.has(t))
+    )
+  );
+
   for (const q of queries.slice(0, 4)) {
     try {
       const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
         `${q} filetype:bitmap`
-      )}&gsrlimit=12&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280&format=json`;
+      )}&gsrlimit=20&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280&format=json`;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
       const resp = await fetch(apiUrl, {
@@ -430,6 +680,9 @@ async function fetchCleanEditorialPhoto(params: {
                 extmetadata?: {
                   Artist?: { value?: string };
                   Credit?: { value?: string };
+                  ImageDescription?: { value?: string };
+                  ObjectName?: { value?: string };
+                  Categories?: { value?: string };
                 };
               }>;
             }
@@ -442,9 +695,18 @@ async function fetchCleanEditorialPhoto(params: {
         .map((p) => {
           const info = p.imageinfo?.[0];
           const title = p.title || '';
+          const photoKey = `wm:${title}`;
+          if (params.excludePhotoKeys?.has(photoKey)) {
+            return { p, info, artistRaw: '', photoKey, valid: false, score: -999 };
+          }
           const artistRaw =
             stripArtistHtml(info?.extmetadata?.Artist?.value) ||
             stripArtistHtml(info?.extmetadata?.Credit?.value);
+          const descRaw = stripArtistHtml(info?.extmetadata?.ImageDescription?.value);
+          const objRaw = stripArtistHtml(info?.extmetadata?.ObjectName?.value);
+          const catsRaw = (info?.extmetadata?.Categories?.value || '').toLowerCase();
+          const metaHaystack = `${title} ${descRaw} ${objRaw} ${catsRaw}`.toLowerCase();
+
           const w = info?.width || 0;
           const h = info?.height || 0;
           const ratio = h > 0 ? w / h : 0;
@@ -453,6 +715,13 @@ async function fetchCleanEditorialPhoto(params: {
             !isNationalLeaderStory &&
             (skipPoliticianEventRegex.test(title) ||
               skipCreditRegex.test(artistRaw));
+          const isForeignIrrelevant =
+            !isInternationalBeat &&
+            /(united_states|washington_d\.c\.|london|paris|germany|russia|european_parliament|brazil|canada)/.test(
+              metaHaystack
+            ) &&
+            !/india|chhattisgarh|bilaspur/.test(metaHaystack);
+
           const valid =
             (mime === 'image/jpeg' || mime === 'image/png') &&
             w >= 800 &&
@@ -461,17 +730,33 @@ async function fetchCleanEditorialPhoto(params: {
             ratio <= 2.25 &&
             !skipTitleRegex.test(title) &&
             !isUnrelatedOfficialPhoto &&
+            !isForeignIrrelevant &&
             Boolean(info?.thumburl || info?.url);
-          const ratioPenalty = Math.abs(ratio - 1.777);
-          return { p, info, artistRaw, valid, score: 100 - ratioPenalty * 40 + (w >= 1200 ? 15 : 0) };
+
+          const keywordHits = storyTokens.filter((tok) =>
+            metaHaystack.includes(tok)
+          ).length;
+          const indiaBonus = /india|chhattisgarh|bilaspur|raipur/.test(metaHaystack)
+            ? 18
+            : 0;
+          const ratioPenalty = Math.abs(ratio - 1.777) * 28;
+          const score =
+            50 + keywordHits * 22 + indiaBonus - ratioPenalty + (w >= 1200 ? 10 : 0);
+          return { p, info, artistRaw, photoKey, valid, score };
         })
         .filter((c) => c.valid)
         .sort((a, b) => b.score - a.score);
 
-      for (const candidate of rankedCandidates.slice(0, 3)) {
+      const downloaded: Array<{
+        candidate: (typeof rankedCandidates)[number];
+        buffer: Buffer;
+        credit: string;
+      }> = [];
+
+      for (const candidate of rankedCandidates.slice(0, 4)) {
         const downloadUrl = candidate.info!.thumburl || candidate.info!.url!;
         const imgController = new AbortController();
-        const imgTimer = setTimeout(() => imgController.abort(), 8000);
+        const imgTimer = setTimeout(() => imgController.abort(), 7000);
         try {
           const imgResp = await fetch(downloadUrl, {
             headers: {
@@ -484,16 +769,60 @@ async function fetchCleanEditorialPhoto(params: {
           const buf = Buffer.from(await imgResp.arrayBuffer());
           if (buf.length < 15_000) continue;
           const artist = candidate.artistRaw;
-          const credit = artist
-            ? `${artist} / Wikimedia Commons`
+          const cleanArtist =
+            artist && !/unknown author/i.test(artist) ? artist : '';
+          const credit = cleanArtist
+            ? `${cleanArtist} / Wikimedia Commons`
             : 'Wikimedia Commons';
-          return { buffer: buf, credit, matchedQuery: q };
+          downloaded.push({ candidate, buffer: buf, credit });
         } catch {
-          // Try next image candidate
+          // Try next candidate
         } finally {
           clearTimeout(imgTimer);
         }
       }
+
+      if (downloaded.length === 0) continue;
+
+      if (params.headline) {
+        const visionPick = await pickBestVisualCandidateWithVision({
+          candidates: downloaded.map((d) => ({
+            buffer: d.buffer,
+            label: d.candidate.p.title || 'Wikimedia photo',
+          })),
+          headline: params.headline,
+          focusKeyword: params.focusKeyword,
+          category: params.category,
+          sourceKind: 'wikimedia_photos',
+        });
+
+        if (visionPick) {
+          if (visionPick.bestIndex === 0) {
+            // Gemini Vision judged none of these Wikimedia photos relevant to the story
+            continue;
+          }
+          const chosen = downloaded[visionPick.bestIndex - 1];
+          if (chosen) {
+            params.excludePhotoKeys?.add(chosen.candidate.photoKey);
+            return {
+              buffer: chosen.buffer,
+              credit: chosen.credit,
+              matchedQuery: q,
+              photoKey: chosen.candidate.photoKey,
+              visionReason: visionPick.reason,
+            };
+          }
+        }
+      }
+
+      const fallbackFirst = downloaded[0];
+      params.excludePhotoKeys?.add(fallbackFirst.candidate.photoKey);
+      return {
+        buffer: fallbackFirst.buffer,
+        credit: fallbackFirst.credit,
+        matchedQuery: q,
+        photoKey: fallbackFirst.candidate.photoKey,
+      };
     } catch {
       // Try next query
     }
@@ -1062,34 +1391,22 @@ async function fetchRealVideoFrameFallback(params: {
   videoId?: string;
   thumbnailUrl?: string;
   channelName?: string;
-}): Promise<{ buffer: Buffer; credit: string } | null> {
-  const candidates: string[] = [];
-  if (params.videoId) {
-    candidates.push(
-      `https://i.ytimg.com/vi/${params.videoId}/maxresdefault.jpg`,
-      `https://i.ytimg.com/vi/${params.videoId}/sddefault.jpg`,
-      `https://i.ytimg.com/vi/${params.videoId}/hqdefault.jpg`
-    );
-  }
-  if (params.thumbnailUrl) {
-    candidates.push(params.thumbnailUrl);
-  }
-  for (const imgUrl of Array.from(new Set(candidates))) {
-    try {
-      const resp = await fetch(imgUrl, {
-        headers: { 'User-Agent': BROWSER_UA },
-      });
-      if (!resp.ok) continue;
-      const buf = Buffer.from(await resp.arrayBuffer());
-      if (buf.length < 8_000) continue;
-      const pureChannel = formatPureHindiChannelName(params.channelName);
-      return {
-        buffer: buf,
-        credit: pureChannel ? `वीडियो ग्रैब: ${pureChannel}` : 'वीडियो समाचार दृश्य',
-      };
-    } catch {
-      // try next thumbnail size
-    }
+  excludePhotoKeys?: Set<string>;
+}): Promise<{ buffer: Buffer; credit: string; photoKey: string } | null> {
+  const frames = await fetchInVideoFrameCandidates({
+    videoId: params.videoId,
+    thumbnailUrl: params.thumbnailUrl,
+    excludePhotoKeys: params.excludePhotoKeys,
+  });
+  if (frames.length > 0) {
+    const chosen = frames[0];
+    params.excludePhotoKeys?.add(chosen.photoKey);
+    const pureChannel = formatPureHindiChannelName(params.channelName);
+    return {
+      buffer: chosen.buffer,
+      photoKey: chosen.photoKey,
+      credit: pureChannel ? `वीडियो दृश्य: ${pureChannel}` : 'वीडियो समाचार दृश्य',
+    };
   }
   return null;
 }
@@ -1103,9 +1420,12 @@ async function createEditedFeaturedImage(params: {
   focusKeyword?: string;
   imagePrompt?: string;
   photoCredit?: string;
-  imageEngine?: 'nvidia' | 'wikimedia' | 'auto';
+  imageEngine?: 'nvidia' | 'wikimedia' | 'auto' | 'smart_video_first';
   preGeneratedBuffer?: Buffer;
   preGeneratedCredit?: string;
+  preGeneratedCropEdges?: boolean;
+  preGeneratedPhotoKey?: string;
+  usedPhotoKeys?: Set<string>;
 }): Promise<{
   imageId: string;
   imageUrl: string;
@@ -1114,6 +1434,9 @@ async function createEditedFeaturedImage(params: {
   rawImageId?: string;
   rawImageUrl?: string;
   imageSource: 'nvidia_flux' | 'wikimedia' | 'video_frame' | 'studio_backdrop';
+  photoKey?: string;
+  cropEdges?: boolean;
+  visionReason?: string;
   nvidiaModel?: string;
   usedPrompt?: string;
   basePhotoMs?: number;
@@ -1127,16 +1450,22 @@ async function createEditedFeaturedImage(params: {
     focusKeyword,
     imagePrompt,
     photoCredit,
-    imageEngine = 'wikimedia',
+    imageEngine = 'smart_video_first',
     preGeneratedBuffer,
     preGeneratedCredit,
+    preGeneratedCropEdges = false,
+    preGeneratedPhotoKey,
+    usedPhotoKeys,
   } = params;
 
   let baseBuffer: Buffer | null = preGeneratedBuffer || null;
   let resolvedCredit = preGeneratedCredit || '';
   let imageSource: 'nvidia_flux' | 'wikimedia' | 'video_frame' | 'studio_backdrop' = preGeneratedBuffer
-    ? 'wikimedia'
+    ? (preGeneratedPhotoKey?.startsWith('yt:') ? 'video_frame' : 'wikimedia')
     : 'studio_backdrop';
+  let resolvedPhotoKey = preGeneratedPhotoKey;
+  let cropEdges = preGeneratedCropEdges;
+  let visionReason: string | undefined;
   let nvidiaModel: string | undefined;
   let usedPrompt: string | undefined;
   let basePhotoMs = 0;
@@ -1158,6 +1487,56 @@ async function createEditedFeaturedImage(params: {
     }
   }
 
+  // PRIORITY 1: Real in-video frames (maxres1/2/3 -> sd1/2/3) verified by Gemini Vision
+  let backupVideoFrame: InVideoFrameCandidate | null = null;
+  if (!baseBuffer && (videoId || thumbnailUrl)) {
+    const tFrame = Date.now();
+    const videoFrames = await fetchInVideoFrameCandidates({
+      videoId,
+      thumbnailUrl,
+      excludePhotoKeys: usedPhotoKeys,
+    });
+    if (videoFrames.length > 0) {
+      backupVideoFrame = videoFrames[0];
+      const pureChannel = formatPureHindiChannelName(photoCredit);
+      const frameCredit = pureChannel ? `वीडियो दृश्य: ${pureChannel}` : 'वीडियो समाचार दृश्य';
+
+      const visionPick = await pickBestVisualCandidateWithVision({
+        candidates: videoFrames.map((vf) => ({
+          buffer: vf.buffer,
+          label: `In-video ${vf.slot}`,
+        })),
+        headline,
+        focusKeyword,
+        category,
+        sourceKind: 'video_frames',
+      });
+
+      if (visionPick && visionPick.bestIndex > 0) {
+        const chosen = videoFrames[visionPick.bestIndex - 1];
+        if (chosen) {
+          baseBuffer = chosen.buffer;
+          resolvedCredit = frameCredit;
+          resolvedPhotoKey = chosen.photoKey;
+          usedPhotoKeys?.add(chosen.photoKey);
+          imageSource = 'video_frame';
+          cropEdges = visionPick.cropEdges;
+          visionReason = visionPick.reason;
+        }
+      } else if (!visionPick && imageEngine !== 'wikimedia') {
+        // Vision unavailable -> still use clean middle in-video frame with ticker crop
+        baseBuffer = backupVideoFrame.buffer;
+        resolvedCredit = frameCredit;
+        resolvedPhotoKey = backupVideoFrame.photoKey;
+        usedPhotoKeys?.add(backupVideoFrame.photoKey);
+        imageSource = 'video_frame';
+        cropEdges = true;
+      }
+    }
+    basePhotoMs += Date.now() - tFrame;
+  }
+
+  // PRIORITY 2: Deduplicated + Vision-Verified Wikimedia Commons photo (when no clean video frame was chosen)
   if (!baseBuffer) {
     const tWiki = Date.now();
     const cleanPhoto = await fetchCleanEditorialPhoto({
@@ -1165,28 +1544,28 @@ async function createEditedFeaturedImage(params: {
       category,
       headline,
       focusKeyword,
+      excludePhotoKeys: usedPhotoKeys,
     });
-    basePhotoMs = Date.now() - tWiki;
+    basePhotoMs += Date.now() - tWiki;
     if (cleanPhoto) {
       baseBuffer = cleanPhoto.buffer;
       resolvedCredit = cleanPhoto.credit;
+      resolvedPhotoKey = cleanPhoto.photoKey;
       imageSource = 'wikimedia';
+      cropEdges = false;
+      visionReason = cleanPhoto.visionReason || visionReason;
     }
   }
 
-  if (!baseBuffer && (videoId || thumbnailUrl)) {
-    const tFrame = Date.now();
-    const frame = await fetchRealVideoFrameFallback({
-      videoId,
-      thumbnailUrl,
-      channelName: photoCredit,
-    });
-    basePhotoMs += Date.now() - tFrame;
-    if (frame) {
-      baseBuffer = frame.buffer;
-      resolvedCredit = frame.credit;
-      imageSource = 'video_frame';
-    }
+  // PRIORITY 3: Backup unused in-video frame if Wikimedia had zero relevant unique photos
+  if (!baseBuffer && backupVideoFrame) {
+    const pureChannel = formatPureHindiChannelName(photoCredit);
+    baseBuffer = backupVideoFrame.buffer;
+    resolvedCredit = pureChannel ? `वीडियो दृश्य: ${pureChannel}` : 'वीडियो समाचार दृश्य';
+    resolvedPhotoKey = backupVideoFrame.photoKey;
+    usedPhotoKeys?.add(backupVideoFrame.photoKey);
+    imageSource = 'video_frame';
+    cropEdges = true;
   }
 
   let rawImageId: string | undefined;
@@ -1194,7 +1573,28 @@ async function createEditedFeaturedImage(params: {
   let basePipeline: ReturnType<typeof sharp>;
 
   if (baseBuffer) {
-    const normalizedRaw = await sharp(baseBuffer)
+    let workingBuffer = baseBuffer;
+    if (cropEdges) {
+      try {
+        const meta = await sharp(baseBuffer).metadata();
+        const mw = meta.width || 0;
+        const mh = meta.height || 0;
+        if (mw >= 400 && mh >= 240) {
+          // Trim top channel watermarks (8%) and bottom TV ticker bars (14%) cleanly
+          const left = Math.round(mw * 0.04);
+          const top = Math.round(mh * 0.08);
+          const cropW = Math.max(200, Math.round(mw * 0.92));
+          const cropH = Math.max(150, Math.round(mh * 0.78));
+          workingBuffer = await sharp(baseBuffer)
+            .extract({ left, top, width: cropW, height: cropH })
+            .toBuffer();
+        }
+      } catch {
+        workingBuffer = baseBuffer;
+      }
+    }
+
+    const normalizedRaw = await sharp(workingBuffer)
       .resize(1200, 675, { fit: 'cover', position: 'attention' })
       .jpeg({ quality: 88 })
       .toBuffer();
@@ -1202,7 +1602,7 @@ async function createEditedFeaturedImage(params: {
     rawImageId = rawStored.imageId;
     rawImageUrl = rawStored.imageUrl;
 
-    basePipeline = sharp(baseBuffer)
+    basePipeline = sharp(workingBuffer)
       .resize(1200, 675, { fit: 'cover', position: 'attention' })
       .modulate({ saturation: 1.04, brightness: 1.01 })
       .sharpen();
@@ -1317,6 +1717,9 @@ async function createEditedFeaturedImage(params: {
     rawImageId,
     rawImageUrl,
     imageSource,
+    photoKey: resolvedPhotoKey,
+    cropEdges,
+    visionReason,
     nvidiaModel,
     usedPrompt,
     basePhotoMs,
@@ -3869,7 +4272,9 @@ async function publishPostToWordPressSite(params: {
             thumbnailUrl,
             headline: title,
             category: categoryLabel,
+            focusKeyword,
             photoSearchQuery,
+            imageEngine: 'smart_video_first',
           });
           mediaBuffer = edited.buffer;
           resolvedPhotoCredit = edited.photoCredit || resolvedPhotoCredit;
@@ -4440,8 +4845,8 @@ async function startServer() {
         {
           id: 'image_prompt',
           order: 9,
-          title: 'Build Real Photo Search Queries',
-          engine: 'Wikimedia Commons Query Builder',
+          title: 'Extract In-Video Frames & Visual Queries',
+          engine: 'YouTube Video Frames + Visual Query',
           status: 'pending',
           detail: 'Waiting for article…',
           logs: [],
@@ -4449,10 +4854,10 @@ async function startServer() {
         {
           id: 'nvidia_image_gen',
           order: 10,
-          title: 'Fetch Real Documentary Photograph',
-          engine: 'Wikimedia Commons Real Photos',
+          title: 'AI Vision Pick: Best Clean In-Video Photo',
+          engine: 'Gemini Vision + Deduplicated Wikimedia',
           status: 'pending',
-          detail: 'Waiting for photo search queries…',
+          detail: 'Waiting for visual candidates…',
           logs: [],
         },
         {
@@ -4982,10 +5387,10 @@ async function startServer() {
             }
           );
 
-          // STEP 9: Build Real Photo Search Queries (Wikimedia Commons)
+          // STEP 9: Extract In-Video Frames & Fallback Photo Queries
           startStep(
             'image_prompt',
-            'Deriving clean English real-photo search queries from focus keyword & story context...'
+            'Extracting in-video HD frames & fallback visual queries from story context...'
           );
           const realPhotoQueries = deriveEditorialPhotoQueries(
             String(articleObj.photoSearchQuery || ''),
@@ -4993,92 +5398,138 @@ async function startServer() {
             String(articleObj.headline || ''),
             String(articleObj.focusKeyword || '')
           );
+          const testLog = loadServerPublishedLog();
+          const testUsedPhotoKeys = new Set<string>(
+            Object.values(testLog)
+              .map((entry) => entry.photoKey)
+              .filter((k): k is string => Boolean(k))
+          );
+          const videoFrames = await fetchInVideoFrameCandidates({
+            videoId: selectedVideo.videoId,
+            thumbnailUrl: selectedVideo.thumbnail,
+            excludePhotoKeys: testUsedPhotoKeys,
+          });
           finishStep(
             'image_prompt',
-            `Prepared ${realPhotoQueries.length} real photo search queries (primary: "${realPhotoQueries[0]}")`,
+            `Extracted ${videoFrames.length} in-video frames (${videoFrames.map((f) => f.slot).join(', ') || 'none'}) + ${realPhotoQueries.length} fallback queries`,
             {
+              inVideoSlots: videoFrames.map((f) => f.slot),
               queries: realPhotoQueries,
-              imagePrompt: realPhotoQueries.join('  →  '),
+              imagePrompt: `In-Video: [${videoFrames.map((f) => f.slot).join(', ') || 'none'}]  |  Fallback: ${realPhotoQueries.slice(0, 3).join('  →  ')}`,
             }
           );
 
-          // STEP 10: Fetch Real Documentary Photograph (Wikimedia Commons + Real Video Frame fallback)
+          // STEP 10: Gemini Vision Selection across In-Video Frames (with Deduplicated Wikimedia Fallback)
           startStep(
             'nvidia_image_gen',
-            `Searching Wikimedia Commons for real editorial photo ("${realPhotoQueries[0]}")...`
+            videoFrames.length > 0
+              ? `Inspecting ${videoFrames.length} in-video frames with Gemini Vision to pick cleanest story-relevant scene...`
+              : `Searching Wikimedia Commons for unique relevant photo ("${realPhotoQueries[0]}")...`
           );
           const tRealPhoto = Date.now();
           let preGeneratedBuffer: Buffer | undefined;
           let preGeneratedCredit: string | undefined;
+          let preGeneratedCropEdges = false;
+          let preGeneratedPhotoKey: string | undefined;
 
-          const wikiPhoto = await fetchCleanEditorialPhoto({
-            photoSearchQuery: String(articleObj.photoSearchQuery || ''),
-            headline: String(articleObj.headline || ''),
-            category: String(articleObj.suggestedCategory || ''),
-            focusKeyword: String(articleObj.focusKeyword || ''),
-          });
+          const pureChan = formatPureHindiChannelName(selectedVideo.channelName);
+          const frameCredit = pureChan ? `वीडियो दृश्य: ${pureChan}` : 'वीडियो समाचार दृश्य';
+          let chosenSourceLabel = 'video_frame';
+          let chosenReason = '';
+
+          if (videoFrames.length > 0) {
+            const visionPick = await pickBestVisualCandidateWithVision({
+              candidates: videoFrames.map((vf) => ({
+                buffer: vf.buffer,
+                label: `In-video ${vf.slot}`,
+              })),
+              headline: String(articleObj.headline || selectedVideo.title),
+              focusKeyword: String(articleObj.focusKeyword || ''),
+              category: String(articleObj.suggestedCategory || ''),
+              sourceKind: 'video_frames',
+            });
+            if (visionPick && visionPick.bestIndex > 0) {
+              const picked = videoFrames[visionPick.bestIndex - 1];
+              if (picked) {
+                preGeneratedBuffer = picked.buffer;
+                preGeneratedCredit = frameCredit;
+                preGeneratedCropEdges = visionPick.cropEdges;
+                preGeneratedPhotoKey = picked.photoKey;
+                chosenReason = visionPick.reason;
+              }
+            } else if (!visionPick) {
+              preGeneratedBuffer = videoFrames[0].buffer;
+              preGeneratedCredit = frameCredit;
+              preGeneratedCropEdges = true;
+              preGeneratedPhotoKey = videoFrames[0].photoKey;
+              chosenReason = 'Selected primary in-video HD frame with safe edge crop.';
+            } else {
+              logStep(
+                'nvidia_image_gen',
+                `In-video frames rejected by Vision (${visionPick.reason || 'text/logo slate'}) — falling back to deduplicated Wikimedia Commons...`
+              );
+            }
+          }
+
+          if (!preGeneratedBuffer) {
+            const wikiPhoto = await fetchCleanEditorialPhoto({
+              photoSearchQuery: String(articleObj.photoSearchQuery || ''),
+              headline: String(articleObj.headline || ''),
+              category: String(articleObj.suggestedCategory || ''),
+              focusKeyword: String(articleObj.focusKeyword || ''),
+              excludePhotoKeys: testUsedPhotoKeys,
+            });
+            if (wikiPhoto) {
+              preGeneratedBuffer = wikiPhoto.buffer;
+              preGeneratedCredit = wikiPhoto.credit;
+              preGeneratedCropEdges = false;
+              preGeneratedPhotoKey = wikiPhoto.photoKey;
+              chosenSourceLabel = 'wikimedia';
+              chosenReason = wikiPhoto.visionReason || `Matched "${wikiPhoto.matchedQuery}"`;
+            } else if (videoFrames.length > 0) {
+              preGeneratedBuffer = videoFrames[0].buffer;
+              preGeneratedCredit = frameCredit;
+              preGeneratedCropEdges = true;
+              preGeneratedPhotoKey = videoFrames[0].photoKey;
+              chosenSourceLabel = 'video_frame_backup';
+              chosenReason = 'Used in-video frame backup with TV ticker crop.';
+            }
+          }
+
           const realPhotoMs = Date.now() - tRealPhoto;
-
-          if (wikiPhoto) {
-            preGeneratedBuffer = wikiPhoto.buffer;
-            preGeneratedCredit = wikiPhoto.credit;
-            const rawStored = storeEditedImage(wikiPhoto.buffer, wikiPhoto.credit);
+          if (preGeneratedBuffer && preGeneratedCredit) {
+            const rawStored = storeEditedImage(preGeneratedBuffer, preGeneratedCredit);
             job.rawImageUrl = rawStored.imageUrl;
-            job.rawImageCredit = `${wikiPhoto.credit} (${(wikiPhoto.buffer.length / 1024).toFixed(0)} KB)`;
+            job.rawImageCredit = `${preGeneratedCredit} (${(preGeneratedBuffer.length / 1024).toFixed(0)} KB)`;
             finishStep(
               'nvidia_image_gen',
-              `Fetched real Wikimedia photo (${wikiPhoto.credit}) for "${wikiPhoto.matchedQuery || realPhotoQueries[0]}" in ${(
-                realPhotoMs / 1000
-              ).toFixed(2)}s`,
+              `Picked ${chosenSourceLabel} (${preGeneratedPhotoKey || preGeneratedCredit})${
+                preGeneratedCropEdges ? ' · TV-edge crop on' : ''
+              } in ${(realPhotoMs / 1000).toFixed(2)}s`,
               {
-                photoSource: 'wikimedia',
-                matchedQuery: wikiPhoto.matchedQuery || realPhotoQueries[0],
-                imageBytes: wikiPhoto.buffer.length,
-                credit: wikiPhoto.credit,
+                photoSource: chosenSourceLabel,
+                photoKey: preGeneratedPhotoKey,
+                cropEdges: preGeneratedCropEdges,
+                visionReason: chosenReason,
+                imageBytes: preGeneratedBuffer.length,
+                credit: preGeneratedCredit,
                 rawImageUrl: rawStored.imageUrl,
               },
               realPhotoMs
             );
           } else {
-            logStep(
+            finishStep(
               'nvidia_image_gen',
-              'No matching Wikimedia Commons bitmap found — checking real YouTube broadcast frame...'
+              'Using clean Local News Bilaspur newsroom backdrop',
+              { fallbackSource: 'studio_backdrop' },
+              realPhotoMs
             );
-            const frameFallback = await fetchRealVideoFrameFallback({
-              videoId: selectedVideo.videoId,
-              thumbnailUrl: selectedVideo.thumbnail,
-              channelName: selectedVideo.channelName,
-            });
-            if (frameFallback) {
-              preGeneratedBuffer = frameFallback.buffer;
-              preGeneratedCredit = frameFallback.credit;
-              const rawStored = storeEditedImage(frameFallback.buffer, frameFallback.credit);
-              job.rawImageUrl = rawStored.imageUrl;
-              job.rawImageCredit = frameFallback.credit;
-              finishStep(
-                'nvidia_image_gen',
-                `Using real broadcast video frame (${frameFallback.credit})`,
-                {
-                  photoSource: 'video_frame',
-                  credit: frameFallback.credit,
-                  rawImageUrl: rawStored.imageUrl,
-                },
-                Date.now() - tRealPhoto
-              );
-            } else {
-              finishStep(
-                'nvidia_image_gen',
-                'Using clean Local News Bilaspur newsroom backdrop',
-                { fallbackSource: 'studio_backdrop' },
-                Date.now() - tRealPhoto
-              );
-            }
           }
 
-          // STEP 11: Composite Real Photo into 1200×675 Website Banner Template
+          // STEP 11: Composite Chosen Real Photo into 1200×675 Website Banner Template
           startStep(
             'banner_edit',
-            'Compositing real photograph into Local News Bilaspur 1200×675 website banner template...'
+            'Compositing chosen photograph into Local News Bilaspur 1200×675 website banner template...'
           );
           const tEdit = Date.now();
           const edited = await createEditedFeaturedImage({
@@ -5088,15 +5539,18 @@ async function startServer() {
             category: String(articleObj.suggestedCategory || 'बिलासपुर'),
             photoSearchQuery: String(articleObj.photoSearchQuery || ''),
             focusKeyword: String(articleObj.focusKeyword || ''),
-            imageEngine: 'wikimedia',
+            imageEngine: 'smart_video_first',
             preGeneratedBuffer,
             preGeneratedCredit,
-            photoCredit: preGeneratedCredit,
+            preGeneratedCropEdges,
+            preGeneratedPhotoKey,
+            photoCredit: preGeneratedCredit || selectedVideo.channelName,
+            usedPhotoKeys: testUsedPhotoKeys,
           });
           const editMs = Date.now() - tEdit;
           job.editedImageId = edited.imageId;
           job.editedImageUrl = edited.imageUrl;
-          if (!job.rawImageUrl && edited.rawImageUrl) {
+          if (edited.rawImageUrl) {
             job.rawImageUrl = edited.rawImageUrl;
           }
 
@@ -5109,6 +5563,8 @@ async function startServer() {
               dimensions: '1200×675',
               jpegBytes: edited.buffer.length,
               photoCredit: edited.photoCredit,
+              photoKey: edited.photoKey,
+              cropEdges: edited.cropEdges,
               editedImageId: edited.imageId,
               editedImageUrl: edited.imageUrl,
               rawImageUrl: job.rawImageUrl,
@@ -5271,7 +5727,7 @@ async function startServer() {
         focusKeyword,
         photoSearchQuery,
         photoCredit,
-        imageEngine: 'wikimedia',
+        imageEngine: 'smart_video_first',
       });
       res.json({
         imageId: edited.imageId,
@@ -5877,7 +6333,7 @@ async function startServer() {
 
   function loadServerPublishedLog(): Record<
     string,
-    { postId: number; link: string; status: string; publishedAt: string }
+    { postId: number; link: string; status: string; publishedAt: string; photoKey?: string }
   > {
     try {
       if (!fs.existsSync(PUBLISHED_LOG_FILE)) return {};
@@ -5890,7 +6346,7 @@ async function startServer() {
   function saveServerPublishedLog(
     log: Record<
       string,
-      { postId: number; link: string; status: string; publishedAt: string }
+      { postId: number; link: string; status: string; publishedAt: string; photoKey?: string }
     >
   ) {
     try {
@@ -6324,6 +6780,7 @@ Return JSON with:
       groundingSources?: Array<{ title: string; uri: string }>;
       editedImageId?: string;
       featuredImageUrl?: string;
+      photoKey?: string;
       error?: string;
     }
 
@@ -6357,17 +6814,23 @@ Return JSON with:
       }
     );
 
-    // STAGE 5: Parallel 1200x675 Branded Editorial Featured Image Design
+    // STAGE 5: Smart Video-First + Vision-Verified 1200x675 Featured Banners (Zero Repeats)
     options?.onStageChange?.(
       'designing_images',
-      `Stage 5/6: Designing ${draftedUnits.filter((d) => d.article).length} editorial featured banners (1200×675) in parallel...`,
+      `Stage 5/6: Designing ${draftedUnits.filter((d) => d.article).length} unique video-first banners (1200×675)...`,
       units.length
     );
 
-    await mapParallelPool(draftedUnits, 5, async (draft) => {
+    const batchUsedPhotoKeys = new Set<string>(
+      Object.values(serverLog)
+        .map((entry) => entry.photoKey)
+        .filter((k): k is string => Boolean(k))
+    );
+
+    await mapParallelPool(draftedUnits, 2, async (draft) => {
       const rawVideoId = draft.unit.video.videoId.replace(/_s\d+$/, '');
       if (!uploadFeaturedImage) return;
-      draft.featuredImageUrl = `https://i.ytimg.com/vi/${rawVideoId}/hqdefault.jpg`;
+      draft.featuredImageUrl = `https://i.ytimg.com/vi/${rawVideoId}/hq2.jpg`;
       if (!draft.article || !editFeaturedImage) return;
       try {
         const edited = await createEditedFeaturedImage({
@@ -6383,13 +6846,15 @@ Return JSON with:
           focusKeyword: draft.article.focusKeyword
             ? String(draft.article.focusKeyword)
             : undefined,
-          imageEngine: 'wikimedia',
+          imageEngine: 'smart_video_first',
           photoCredit: draft.unit.video.channelName,
+          usedPhotoKeys: batchUsedPhotoKeys,
         });
         draft.editedImageId = edited.imageId;
         draft.featuredImageUrl = edited.imageUrl;
+        draft.photoKey = edited.photoKey;
       } catch {
-        // Fall back cleanly to raw thumbnail URL
+        // Fall back cleanly to raw in-video frame URL
       }
     });
 
@@ -6528,6 +6993,7 @@ Return JSON with:
             link: published.link,
             status: published.status,
             publishedAt: new Date().toISOString(),
+            photoKey: draft.photoKey,
           };
         } catch (err) {
           results[idx].error =

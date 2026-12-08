@@ -1232,13 +1232,13 @@ function StepTraceCard({
         </div>
       )}
 
-      {/* Step 09: Real Photo Search Queries */}
+      {/* Step 09: In-Video Frames & Fallback Search Queries */}
       {step.id === 'image_prompt' &&
         step.status === 'done' &&
         typeof data.imagePrompt === 'string' && (
           <div className="px-5 py-3 bg-[#F8FAFC] border-t border-[#ECEFF3] text-xs space-y-1">
             <div className="font-semibold text-[#697386]">
-              Real Photo Search Queries (Wikimedia Commons):
+              In-Video Frames & Fallback Photo Queries:
             </div>
             <p className="font-mono text-[11px] bg-white border border-[#DDE1E7] rounded p-2.5 text-[#172B4D] leading-relaxed">
               {data.imagePrompt}
@@ -1246,18 +1246,18 @@ function StepTraceCard({
           </div>
         )}
 
-      {/* Step 10: Real Documentary Base Photo (shown while Step 11 is still running or if Step 11 hasn't finished yet) */}
+      {/* Step 10: AI Vision Selected Photo (shown while Step 11 is still running or if Step 11 hasn't finished yet) */}
       {step.id === 'nvidia_image_gen' &&
         step.status === 'done' &&
         job.rawImageUrl &&
         !job.editedImageUrl && (
           <div className="px-5 py-4 bg-[#F8FAFC] border-t border-[#ECEFF3]">
             <div className="text-xs font-semibold text-[#172B4D] mb-2">
-              Real Documentary Base Photo ({job.rawImageCredit || 'Wikimedia Commons'})
+              Selected Documentary Base Photo ({job.rawImageCredit || 'In-Video Frame'})
             </div>
             <img
               src={job.rawImageUrl}
-              alt="Real documentary source photograph"
+              alt="Selected documentary source photograph"
               className="w-full max-w-md aspect-video object-cover rounded border border-[#DDE1E7]"
             />
           </div>

@@ -790,7 +790,7 @@ ${usesNvidia ? `          NVIDIA_API_KEY: \${{ secrets.NVIDIA_API_KEY }}\n` : ''
               '
               if [ -n "$(git status --porcelain data/published-videos.json)" ]; then
                 git add data/published-videos.json
-                git commit -m "chore: update published videos log [skip ci]"
+                git commit -m "chore: update published videos log"
                 if git push origin "HEAD:$BRANCH"; then
                   PUSHED=true
                   break

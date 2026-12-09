@@ -3192,14 +3192,22 @@ interface RecentPublishedStoryRef {
 }
 
 const STORY_DEDUPE_STOPWORDS = new Set([
-  // English generic regional news words
+  // English generic regional news & beat words (so two different cities' elections/trains/cases never collide)
   'bilaspur', 'chhattisgarh', 'cg', 'news', 'today', 'latest', 'breaking', 'live',
   'update', 'updates', 'hindi', 'report', 'video', 'watch', 'local', 'india',
   'raipur', 'mp', 'ibc24', 'bansal', 'bhaskar', 'patrika', 'lalluram', 'inh',
   'news18', 'news24', 'zeempcg', 'zee', 'tak', 'express', 'samachar', 'khabar',
   'aaj', 'ki', 'ke', 'ka', 'ko', 'se', 'me', 'mein', 'par', 'aur', 'the', 'and',
   'for', 'with', 'from', 'that', 'this', 'have', 'has', 'are', 'was', 'were',
-  // Hindi generic regional news & function words
+  'municipal', 'corporation', 'election', 'elections', 'party', 'congress', 'bjp',
+  'candidate', 'candidates', 'list', 'announced', 'released', 'mayor', 'ward',
+  'wards', 'councillor', 'collector', 'court', 'high', 'police', 'arrested',
+  'protest', 'demand', 'meeting', 'minister', 'chief', 'state', 'district',
+  'government', 'govt', 'scheme', 'special', 'train', 'trains', 'station',
+  'railway', 'railways', 'secr', 'hospital', 'school', 'student', 'students',
+  'road', 'accident', 'case', 'order', 'action', 'probe', 'investigation',
+  'notice', 'issue', 'dispute', 'woman', 'youth', 'leader', 'leaders', 'workers',
+  // Hindi generic regional news, beat & function words
   'बिलासपुर', 'छत्तीसगढ़', 'खबर', 'खबरें', 'ताजा', 'ताज़ा', 'बड़ी', 'ब्रेकिंग',
   'न्यूज', 'न्यूज़', 'समाचार', 'लाइव', 'अपडेट', 'आज', 'की', 'के', 'का', 'को',
   'में', 'से', 'पर', 'ने', 'है', 'हैं', 'था', 'थे', 'थी', 'और', 'या', 'एक',
@@ -3208,8 +3216,50 @@ const STORY_DEDUPE_STOPWORDS = new Set([
   'कहा', 'मिला', 'मिली', 'सामने', 'आया', 'आई', 'होगा', 'होगी', 'नहीं', 'भी', 'तो',
   'तक', 'अब', 'फिर', 'इस', 'उस', 'उनके', 'अपनी', 'अपने', 'जिला', 'जिले', 'शहर',
   'प्रदेश', 'राज्य', 'क्षेत्र', 'पुलिस', 'प्रशासन', 'सरकार', 'विभाग', 'मामला',
-  'मामले', 'जानकारी', 'रिपोर्ट', 'वीडियो',
+  'मामले', 'जानकारी', 'रिपोर्ट', 'वीडियो', 'चुनाव', 'भाजपा', 'कांग्रेस', 'पार्टी',
+  'प्रत्याशी', 'प्रत्याशियों', 'उम्मीदवार', 'उम्मीदवारों', 'सूची', 'जारी', 'घोषित',
+  'पार्षद', 'निगम', 'नगर', 'महापौर', 'वार्ड', 'वार्डों', 'कलेक्टर', 'कोर्ट',
+  'हाईकोर्ट', 'गिरफ्तार', 'प्रदर्शन', 'ज्ञापन', 'बैठक', 'मंत्री', 'मुख्यमंत्री',
+  'ट्रेन', 'स्टेशन', 'रेलवे', 'अस्पताल', 'स्कूल', 'छात्र', 'सड़क', 'हादसा',
+  'कार्रवाई', 'जांच', 'आदेश', 'योजना', 'विवाद', 'मांग', 'नेता', 'कार्यकर्ता',
 ]);
+
+const CHHATTISGARH_CITY_ALIASES: Array<[string, RegExp]> = [
+  ['bhilai', /\b(bhilai|भिलाई)\b/i],
+  ['khairagarh', /\b(khairagarh|खैरागढ़)\b/i],
+  ['durg', /\b(durg|दुर्ग)\b/i],
+  ['korba', /\b(korba|कोरबा)\b/i],
+  ['raigarh', /\b(raigarh|रायगढ़)\b/i],
+  ['rajnandgaon', /\b(rajnandgaon|राजनांदगांव)\b/i],
+  ['ambikapur', /\b(ambikapur|अंबिकापुर)\b/i],
+  ['jagdalpur', /\b(jagdalpur|जगदलपुर|bastar|बस्तर)\b/i],
+  ['janjgir', /\b(janjgir|जांजगीर|champa|चांपा)\b/i],
+  ['mungeli', /\b(mungeli|मुंगेली)\b/i],
+  ['dhamtari', /\b(dhamtari|धमतरी)\b/i],
+  ['mahasamund', /\b(mahasamund|महासमुंद)\b/i],
+  ['kanker', /\b(kanker|कांकेर)\b/i],
+  ['kawardha', /\b(kawardha|कवर्धा|kabirdham|कबीरधाम)\b/i],
+  ['sakti', /\b(sakti|सक्ती)\b/i],
+  ['pendra', /\b(pendra|पेंड्रा|gaurela|गौरेला|marwahi|मरवाही)\b/i],
+  ['balod', /\b(balod|बालोद)\b/i],
+  ['baloda_bazar', /\b(baloda|बलौदाबाजार|बलौदा)\b/i],
+  ['bemetara', /\b(bemetara|बेमेतरा)\b/i],
+  ['surajpur', /\b(surajpur|सूरजपुर)\b/i],
+  ['jashpur', /\b(jashpur|जशपुर)\b/i],
+  ['kondagaon', /\b(kondagaon|कोंडागांव)\b/i],
+  ['dantewada', /\b(dantewada|दंतेवाड़ा)\b/i],
+  ['sukma', /\b(sukma|सुकमा)\b/i],
+  ['bijapur', /\b(bijapur|बीजापुर)\b/i],
+  ['narayanpur', /\b(narayanpur|नारायणपुर)\b/i],
+];
+
+function extractSpecificCities(text: string): Set<string> {
+  const found = new Set<string>();
+  for (const [city, rx] of CHHATTISGARH_CITY_ALIASES) {
+    if (rx.test(text)) found.add(city);
+  }
+  return found;
+}
 
 function extractDistinctiveStoryTokens(text: string): Set<string> {
   const cleaned = text
@@ -3229,6 +3279,14 @@ function extractDistinctiveStoryTokens(text: string): Set<string> {
 }
 
 function areStoriesLexicallyDuplicate(textA: string, textB: string): boolean {
+  // Never mark stories from two completely different cities (e.g. Bhilai vs Khairagarh) as duplicates
+  const citiesA = extractSpecificCities(textA);
+  const citiesB = extractSpecificCities(textB);
+  if (citiesA.size > 0 && citiesB.size > 0) {
+    const sharesCity = Array.from(citiesA).some((c) => citiesB.has(c));
+    if (!sharesCity) return false;
+  }
+
   const tokensA = extractDistinctiveStoryTokens(textA);
   const tokensB = extractDistinctiveStoryTokens(textB);
   if (tokensA.size < 2 || tokensB.size < 2) return false;
@@ -3241,17 +3299,17 @@ function areStoriesLexicallyDuplicate(textA: string, textB: string): boolean {
       if (t.length >= 5) longShared++;
     }
   }
-  if (shared === 0) return false;
+  if (shared < 3) return false;
   const minSize = Math.min(tokensA.size, tokensB.size);
   const overlapRatio = shared / minSize;
   const unionSize = tokensA.size + tokensB.size - shared;
   const jaccard = unionSize > 0 ? shared / unionSize : 0;
 
-  // Duplicate if >= 3 distinctive keywords match (or >= 2 long proper-noun tokens with >= 45% overlap)
+  // Strict lexical match: require strong distinctive entity overlap so distinct stories never collide
   return (
-    shared >= 3 ||
-    (longShared >= 2 && overlapRatio >= 0.45) ||
-    jaccard >= 0.42
+    shared >= 4 ||
+    (longShared >= 3 && overlapRatio >= 0.6) ||
+    jaccard >= 0.58
   );
 }
 
@@ -3305,9 +3363,9 @@ async function selectBestBilaspurStories(
 ): Promise<YouTubeVideoItem[]> {
   if (candidates.length === 0) return [];
 
-  // Layer 1A: Fast lexical dedupe against live WordPress posts & recent published log
+  // Layer 1A: Only drop strict near-exact lexical duplicates before Gemini sees the full candidate pool
   const nonDupCandidates = candidates.filter((v) => {
-    const candidateSig = `${v.title} ${v.snippet.slice(0, 120)}`;
+    const candidateSig = v.title;
     return !recentPublishedStories.some((pub) =>
       areStoriesLexicallyDuplicate(
         candidateSig,
@@ -8054,7 +8112,9 @@ Return JSON with:
         },
         onItemComplete: (item, idx) => {
           const title = String(item.article?.headline || item.video.title);
-          if (item.error) {
+          if (item.error && item.error.startsWith('Skipped duplicate')) {
+            console.log(`  [SKIP #${idx + 1}] ${title} -> ${item.error}`);
+          } else if (item.error) {
             console.error(`  [ERR #${idx + 1}] ${title} -> ${item.error}`);
           } else if (item.post) {
             console.log(
@@ -8067,8 +8127,15 @@ Return JSON with:
       }
     );
 
+    const skippedInStage6 = outcome.results.filter(
+      (r) => r.error && r.error.startsWith('Skipped duplicate')
+    ).length;
+    const realErrors = outcome.results.filter(
+      (r) => r.error && !r.error.startsWith('Skipped duplicate')
+    ).length;
+
     console.log(
-      `[Bilaspur Autopilot] Done: scanned=${outcome.scannedCount}, skippedDuplicates=${outcome.skippedDuplicates}, processed=${outcome.processedCount}/${outcome.results.length}`
+      `[Bilaspur Autopilot] Done: scanned=${outcome.scannedCount}, skippedDuplicates=${outcome.skippedDuplicates + skippedInStage6}, processed=${outcome.processedCount}/${outcome.results.length}${realErrors > 0 ? `, errors=${realErrors}` : ''}`
     );
 
     const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -8076,7 +8143,7 @@ Return JSON with:
       const lines = [
         `## Local News Bilaspur Autopilot Run`,
         `- **Mode**: \`${outcome.mode}\` | **Engine**: \`${outcome.writerEngine}\` | **Query**: \`${outcome.query}\``,
-        `- **Scanned**: ${outcome.scannedCount} | **Skipped Duplicates**: ${outcome.skippedDuplicates} | **Processed**: ${outcome.processedCount}/${outcome.results.length}`,
+        `- **Scanned**: ${outcome.scannedCount} | **Skipped Duplicates**: ${outcome.skippedDuplicates + skippedInStage6} | **Processed**: ${outcome.processedCount}/${outcome.results.length}`,
         '',
         '| # | Headline | Category | SEO | Result |',
         '|---|---|---|---|---|',
@@ -8084,11 +8151,14 @@ Return JSON with:
           const headline = String(r.article?.headline || r.video.title).replace(/\|/g, ' ');
           const cat = String(r.article?.suggestedCategory || '-');
           const seo = r.article?.seoScore ? `${r.article.seoScore}/100` : '-';
-          const resText = r.error
-            ? `Failed: ${r.error.replace(/\|/g, ' ')}`
-            : r.post
-              ? `[Post #${r.post.id} (${r.post.status})](${r.post.link})`
-              : 'Dry Run Ready';
+          const resText =
+            r.error && r.error.startsWith('Skipped duplicate')
+              ? r.error.replace(/\|/g, ' ')
+              : r.error
+                ? `Failed: ${r.error.replace(/\|/g, ' ')}`
+                : r.post
+                  ? `[Post #${r.post.id} (${r.post.status})](${r.post.link})`
+                  : 'Dry Run Ready';
           return `| ${i + 1} | ${headline} | ${cat} | ${seo} | ${resText} |`;
         }),
         '',
@@ -8100,8 +8170,8 @@ Return JSON with:
       }
     }
 
-    if (outcome.results.length > 0 && outcome.processedCount === 0) {
-      console.error('[Bilaspur Autopilot] All items failed during this run.');
+    if (realErrors > 0 && outcome.processedCount === 0) {
+      console.error('[Bilaspur Autopilot] All items failed with errors during this run.');
       process.exit(1);
     }
     process.exit(0);

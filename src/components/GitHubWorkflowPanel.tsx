@@ -53,7 +53,7 @@ export function GitHubWorkflowPanel({
   onLoadResultIntoStudio,
   onGoToWordPress,
 }: GitHubWorkflowPanelProps) {
-  const [schedule, setSchedule] = useState('23 */2 * * *');
+  const [schedule, setSchedule] = useState('17 * * * *');
   const [intervalMinutes, setIntervalMinutes] = useState(120);
   const [schedulerMode, setSchedulerMode] = useState<'dry-run' | 'publish'>(
     'dry-run'
@@ -705,6 +705,8 @@ main().catch((err) => {
 on:
   schedule:
     - cron: '${schedule}'
+  repository_dispatch:
+    types: [run-autopilot]
   workflow_dispatch:
     inputs:
       mode:
@@ -735,7 +737,7 @@ concurrency:
 jobs:
   fetch-convert-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -749,13 +751,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-noto-core fontconfig
           fc-cache -f
       - run: npm install --no-audit --no-fund --legacy-peer-deps
-      - name: Run 6-stage Bilaspur YouTube-to-WordPress autopilot
+      - name: Run 6-layer Bilaspur YouTube-to-WordPress autopilot
         env:
           GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_API_KEY: \${{ secrets.YOUTUBE_API_KEY }}
 ${usesNvidia ? `          NVIDIA_API_KEY: \${{ secrets.NVIDIA_API_KEY }}\n` : ''}          WP_SITE_URL: \${{ secrets.WP_SITE_URL }}
           WP_USERNAME: \${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: \${{ secrets.WP_APP_PASSWORD }}
+          GITHUB_EVENT_NAME: \${{ github.event_name }}
+          MIN_PUBLISH_INTERVAL_MINS: '100'
           AUTOPILOT_MODE: \${{ inputs.mode || 'publish' }}
           WP_STATUS: \${{ inputs.wp_status || '${wpStatus}' }}
           MAX_VIDEOS: \${{ inputs.max_videos || '${maxVideos}' }}

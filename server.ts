@@ -171,6 +171,7 @@ function formatPureHindiChannelName(channelName?: string): string {
     [/\bINH\s+News\b/gi, 'आईएनएच न्यूज़'],
     [/\bSwaraj\s+Express\b/gi, 'स्वराज एक्सप्रेस'],
     [/\bCG\s+Tak\b/gi, 'सीजी तक'],
+    [/\bCG\s+Bhaskar\b/gi, 'सीजी भास्कर'],
     [/\bChhattisgarh\s+Tak\b/gi, 'छत्तीसगढ़ तक'],
     [/\bAaj\s+Tak\b/gi, 'आज तक'],
     [/\bABP\s+News\b/gi, 'एबीपी न्यूज़'],
@@ -206,15 +207,59 @@ function formatPureHindiChannelName(channelName?: string): string {
   return out;
 }
 
-function condenseHeadlineForBanner(rawHeadline: string, maxChars = 76): string {
+function truncateDevanagariWordsSafe(rawText: string, maxChars: number): string {
+  const clean = rawText
+    .replace(/\s+/g, ' ')
+    .replace(/[|•·]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean || clean.length <= maxChars) return clean;
+
+  // Prefer breaking at a clean clause separator within 55%..100% of maxChars
+  const head = clean.slice(0, maxChars + 1);
+  const clauseRegex = /[,—–:\-]/g;
+  let lastClauseIdx = -1;
+  let m: RegExpExecArray | null;
+  while ((m = clauseRegex.exec(head)) !== null) {
+    if (m.index >= Math.floor(maxChars * 0.55) && m.index <= maxChars) {
+      lastClauseIdx = m.index;
+    }
+  }
+  if (lastClauseIdx > 0) {
+    return clean.slice(0, lastClauseIdx).trim();
+  }
+
+  // Strictly join complete words (never chop Devanagari matras/words mid-grapheme)
+  const words = clean.split(' ');
+  const kept: string[] = [];
+  let len = 0;
+  for (const w of words) {
+    const nextLen = kept.length === 0 ? w.length : len + 1 + w.length;
+    if (nextLen <= maxChars) {
+      kept.push(w);
+      len = nextLen;
+    } else {
+      break;
+    }
+  }
+  if (kept.length > 0) {
+    return kept.join(' ').replace(/[,;:\-—–]+$/, '').trim();
+  }
+  // Single extraordinarily long token fallback: avoid breaking mid-combining mark
+  const chars = Array.from(clean);
+  return chars.slice(0, Math.max(1, maxChars)).join('').trim();
+}
+
+function condenseHeadlineForBanner(rawHeadline: string, maxChars = 64): string {
   const clean = rawHeadline.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxChars) return clean;
-  // Prefer stopping cleanly at a natural clause separator (comma, dash, pipe) within 42..maxChars
-  const clauseMatch = clean.slice(0, maxChars + 1).match(/^(.{38,}?)(?:,|—|–|\|)/);
-  if (clauseMatch?.[1]) {
+  // Prefer stopping cleanly at a natural clause separator within 34..maxChars
+  const head = clean.slice(0, maxChars + 1);
+  const clauseMatch = head.match(/^(.{34,}?)(?:,|—|–|\|)/);
+  if (clauseMatch?.[1] && clauseMatch[1].trim().length <= maxChars) {
     return clauseMatch[1].trim();
   }
-  return clean;
+  return truncateDevanagariWordsSafe(clean, maxChars);
 }
 
 function wrapEditorialHeadline(
@@ -222,13 +267,16 @@ function wrapEditorialHeadline(
   maxCharsPerLine = 32,
   maxLines = 2
 ): string[] {
-  const clean = condenseHeadlineForBanner(rawHeadline, maxCharsPerLine * maxLines - 2);
+  const maxTotal = maxCharsPerLine * maxLines - 2;
+  const clean = condenseHeadlineForBanner(rawHeadline, maxTotal);
   if (!clean) return ['बिलासपुर ताज़ा खबर'];
   const words = clean.split(' ');
   const lines: string[] = [];
   let current = '';
+  let overflowed = false;
 
-  for (const word of words) {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
     const candidate = current ? `${current} ${word}` : word;
     if (candidate.length <= maxCharsPerLine) {
       current = candidate;
@@ -237,23 +285,33 @@ function wrapEditorialHeadline(
         lines.push(current);
         current = word;
       } else {
-        lines.push(word.slice(0, maxCharsPerLine - 1) + '…');
+        lines.push(truncateDevanagariWordsSafe(word, maxCharsPerLine - 1));
         current = '';
       }
-      if (lines.length >= maxLines) break;
+      if (lines.length >= maxLines) {
+        overflowed = true;
+        break;
+      }
     }
   }
   if (current && lines.length < maxLines) {
     lines.push(current);
+  } else if (current && lines.length >= maxLines) {
+    overflowed = true;
   }
-  if (lines.length === maxLines && words.join(' ').length > lines.join(' ').length) {
-    const last = lines[maxLines - 1].replace(/[,;:\-—]+$/, '').trim();
-    if (!last.endsWith('…')) {
-      lines[maxLines - 1] =
-        last.length > maxCharsPerLine - 1
-          ? last.slice(0, maxCharsPerLine - 2).trim() + '…'
-          : `${last}…`;
+
+  if (overflowed && lines.length === maxLines) {
+    // Trim whole words cleanly from the last line if needed — never cut a Devanagari word in half
+    const lastWords = lines[maxLines - 1]
+      .replace(/[,;:\-—–]+$/, '')
+      .trim()
+      .split(' ')
+      .filter(Boolean);
+    while (lastWords.length > 1 && lastWords.join(' ').length > maxCharsPerLine - 1) {
+      lastWords.pop();
     }
+    const safeLast = lastWords.join(' ').replace(/[,;:\-—–]+$/, '').trim();
+    lines[maxLines - 1] = safeLast.endsWith('…') ? safeLast : `${safeLast}…`;
   }
   return lines.slice(0, maxLines);
 }
@@ -504,13 +562,28 @@ async function fetchInVideoFrameCandidates(params: {
   return results;
 }
 
+interface VisionCropBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+type VisionSubjectGravity = 'top' | 'upper' | 'center';
+
 async function pickBestVisualCandidateWithVision(params: {
   candidates: Array<{ buffer: Buffer; label: string }>;
   headline: string;
   focusKeyword?: string;
   category?: string;
   sourceKind: 'video_frames' | 'wikimedia_photos';
-}): Promise<{ bestIndex: number; cropEdges: boolean; reason: string } | null> {
+}): Promise<{
+  bestIndex: number;
+  cropEdges: boolean;
+  cropBox?: VisionCropBox;
+  subjectGravity: VisionSubjectGravity;
+  reason: string;
+} | null> {
   if (!process.env.GEMINI_API_KEY?.trim() || params.candidates.length === 0) {
     return null;
   }
@@ -530,19 +603,32 @@ async function pickBestVisualCandidateWithVision(params: {
 
     const promptText =
       params.sourceKind === 'video_frames'
-        ? `You are Photo Editor for Local News Bilaspur.
+        ? `You are Senior Photo Editor for Local News Bilaspur (1200x675 hero banner).
 Story Headline: ${params.headline}
 Focus Topic: ${params.focusKeyword || ''} (${params.category || 'बिलासपुर'})
 
 Inspect these ${params.candidates.length} frames captured from INSIDE the YouTube news video.
-Pick the SINGLE cleanest, most realistic, story-relevant frame for a news article banner.
-Rules:
-- PREFER real-world field footage, people/officials, locations, crowds, buildings, trains, or clean press visuals matching this story.
-- REJECT blank screens, pure subscribe/end-cards, pure channel-logo slates, or frames whose center subject is buried under giant red/yellow clickbait headlines.
-- Set cropEdges=true if the chosen frame has TV channel corner watermarks or bottom breaking-news ticker bars that should be cropped off edges before placing in our website template.
-- If NONE of the frames are usable (all are solid logo/text slates or broken), return bestIndex: 0.
-Return JSON: { bestIndex: integer (0..${params.candidates.length}), cropEdges: boolean, reason: short 1-sentence reason }`
-        : `You are Photo Editor for Local News Bilaspur.
+Pick the SINGLE cleanest, real-world photograph frame matching this story, AND define an exact safe crop rectangle so our final website banner has ZERO TV graphics, ZERO sidebars, ZERO channel logos, and PERFECT face/subject alignment.
+
+STRICT REJECTION RULES (return bestIndex: 0 if ALL frames fail):
+- REJECT any solid red/blue/yellow TV "BREAKING NEWS" / "बड़ी खबर" text slate, title card, channel bumper, subscribe screen, or TATA PLAY/Airtel/JioTV promo card!
+- REJECT any frame where >30% of the visual area is giant overlaid TV headline text instead of a real scene/photograph!
+- PREFER real field footage, people/officials, locations, buildings, crowds, trains, roads, or clean press visuals matching this story.
+
+PRECISION CROP BOX RULES (standard 0..1000 normalized coordinates where 0=top/left edge, 1000=bottom/right edge):
+- Return boxYmin, boxXmin, boxYmax, boxXmax tightly framing ONLY the clean real-world photograph inside the frame:
+  * COMPLETELY EXCLUDE any left or right colored TV news sidebars/borders (e.g. Bansal News red left panel AND right red border: set boxXmin cleanly inside the photo past the left panel and boxXmax cleanly inside the photo before any right border!).
+  * COMPLETELY EXCLUDE top TV header bars and top-left / top-right channel corner logos/watermarks (set boxYmin >= 100..150 or trim boxXmax <= 880 if a corner logo sits at top-right!).
+  * COMPLETELY EXCLUDE bottom TV ticker / breaking news strips / red bottom bars (keep boxYmax cleanly ABOVE any bottom graphic bar, typically <= 760..820).
+  * Keep human faces/heads fully intact inside the box (never slice off foreheads or chins).
+  * Reject the frame (pick another candidate or return bestIndex: 0) if the remaining clean photograph area is smaller than 45% width or 45% height!
+- Set subjectGravity:
+  * "top" if human faces/heads are in the upper part of the scene (so heads are never cropped and sit cleanly above our bottom headline area)
+  * "upper" for standing people, crowds, trains, buildings
+  * "center" for wide landscapes/roads
+- Set cropEdges=true if any TV watermark/sidebar/ticker/border exists on the chosen frame.
+Return JSON: { bestIndex (0..${params.candidates.length}), cropEdges, boxYmin, boxXmin, boxYmax, boxXmax, subjectGravity ("top"|"upper"|"center"), reason }`
+        : `You are Senior Photo Editor for Local News Bilaspur (1200x675 hero banner).
 Story Headline: ${params.headline}
 Focus Topic: ${params.focusKeyword || ''} (${params.category || 'बिलासपुर'})
 
@@ -551,7 +637,8 @@ Pick ONLY a photo that genuinely looks visually relevant, modern, real, and appr
 Rules:
 - REJECT irrelevant foreign conference slides, off-topic portraits, old black-and-white historical scans, maps, charts, or completely unrelated scenes!
 - If NONE of the candidates truly fit the story visually, return bestIndex: 0.
-Return JSON: { bestIndex: integer (0..${params.candidates.length}), cropEdges: boolean (always false for clean Wikimedia), reason: short 1-sentence reason }`;
+- For the chosen photo, return boxYmin=0, boxXmin=0, boxYmax=1000, boxXmax=1000 (or trim white borders if any), and subjectGravity ("top" for portraits/people, "upper" for buildings/trains/crowds, "center" for landscapes).
+Return JSON: { bestIndex (0..${params.candidates.length}), cropEdges (false), boxYmin, boxXmin, boxYmax, boxXmax, subjectGravity ("top"|"upper"|"center"), reason }`;
 
     parts.push({ text: promptText });
 
@@ -571,22 +658,78 @@ Return JSON: { bestIndex: integer (0..${params.candidates.length}), cropEdges: b
               properties: {
                 bestIndex: { type: Type.INTEGER },
                 cropEdges: { type: Type.BOOLEAN },
+                boxYmin: { type: Type.INTEGER },
+                boxXmin: { type: Type.INTEGER },
+                boxYmax: { type: Type.INTEGER },
+                boxXmax: { type: Type.INTEGER },
+                subjectGravity: { type: Type.STRING },
                 reason: { type: Type.STRING },
               },
-              required: ['bestIndex', 'cropEdges', 'reason'],
+              required: [
+                'bestIndex',
+                'cropEdges',
+                'boxYmin',
+                'boxXmin',
+                'boxYmax',
+                'boxXmax',
+                'subjectGravity',
+                'reason',
+              ],
             },
           },
         });
         const parsed = JSON.parse((resp.text ?? '{}').trim()) as {
           bestIndex?: number;
           cropEdges?: boolean;
+          boxYmin?: number;
+          boxXmin?: number;
+          boxYmax?: number;
+          boxXmax?: number;
+          subjectGravity?: string;
           reason?: string;
         };
         const idx = Number(parsed.bestIndex);
         if (Number.isFinite(idx) && idx >= 0 && idx <= params.candidates.length) {
+          const rawVals = [
+            Number(parsed.boxYmin) || 0,
+            Number(parsed.boxXmin) || 0,
+            Number(parsed.boxYmax) || 1000,
+            Number(parsed.boxXmax) || 1000,
+          ];
+          // Auto-detect if model emitted 0..100 instead of 0..1000
+          const scale = Math.max(...rawVals) <= 100 ? 1 : 0.1;
+          let y1 = Math.max(0, Math.min(48, rawVals[0] * scale));
+          let x1 = Math.max(0, Math.min(48, rawVals[1] * scale));
+          let y2 = Math.max(y1 + 42, Math.min(100, rawVals[2] * scale));
+          let x2 = Math.max(x1 + 42, Math.min(100, rawVals[3] * scale));
+
+          const hasTvOverlay = Boolean(parsed.cropEdges);
+          if (hasTvOverlay) {
+            // Subtle 2% safety inset past detected TV borders/logos so zero colored edge slivers remain
+            if (x1 > 0) x1 = Math.min(x2 - 42, x1 + 2);
+            if (x2 < 100) x2 = Math.max(x1 + 42, x2 - 2);
+            if (y1 > 0) y1 = Math.min(y2 - 42, y1 + 1.5);
+            if (y2 < 100) y2 = Math.max(y1 + 42, y2 - 2);
+            // Guarantee top-right corner logo clearance if Vision didn't trim top or right at all
+            if (y1 < 8 && x2 > 92) {
+              y1 = 9;
+              x2 = 91;
+            }
+          }
+
+          const cx = Math.round(x1);
+          const cy = Math.round(y1);
+          const cw = Math.max(42, Math.min(100 - cx, Math.round(x2 - x1)));
+          const ch = Math.max(42, Math.min(100 - cy, Math.round(y2 - y1)));
+          const rawGrav = String(parsed.subjectGravity || 'upper').toLowerCase();
+          const subjectGravity: VisionSubjectGravity =
+            rawGrav === 'top' || rawGrav === 'center' ? rawGrav : 'upper';
+          const hasCustomCrop = cx > 0 || cy > 0 || cw < 100 || ch < 100;
           return {
             bestIndex: idx,
-            cropEdges: Boolean(parsed.cropEdges),
+            cropEdges: hasTvOverlay,
+            cropBox: hasCustomCrop ? { x: cx, y: cy, width: cw, height: ch } : undefined,
+            subjectGravity,
             reason: String(parsed.reason || '').trim(),
           };
         }
@@ -612,6 +755,8 @@ async function fetchCleanEditorialPhoto(params: {
   matchedQuery?: string;
   photoKey: string;
   visionReason?: string;
+  cropBox?: VisionCropBox;
+  subjectGravity?: VisionSubjectGravity;
 } | null> {
   const queries = deriveEditorialPhotoQueries(
     params.photoSearchQuery,
@@ -810,6 +955,8 @@ async function fetchCleanEditorialPhoto(params: {
               matchedQuery: q,
               photoKey: chosen.candidate.photoKey,
               visionReason: visionPick.reason,
+              cropBox: visionPick.cropBox,
+              subjectGravity: visionPick.subjectGravity,
             };
           }
         }
@@ -1411,6 +1558,92 @@ async function fetchRealVideoFrameFallback(params: {
   return null;
 }
 
+async function alignPhotoToBanner1200x675(params: {
+  buffer: Buffer;
+  cropBox?: VisionCropBox;
+  cropEdges: boolean;
+  subjectGravity: VisionSubjectGravity;
+}): Promise<Buffer> {
+  const { buffer, cropBox, cropEdges, subjectGravity } = params;
+  const TARGET_W = 1200;
+  const TARGET_H = 675;
+  const TARGET_RATIO = TARGET_W / TARGET_H;
+
+  let workingBuffer = buffer;
+  try {
+    const meta = await sharp(buffer).metadata();
+    const mw = meta.width || 0;
+    const mh = meta.height || 0;
+
+    if (mw >= 320 && mh >= 200) {
+      let left = 0;
+      let top = 0;
+      let cropW = mw;
+      let cropH = mh;
+
+      if (cropBox) {
+        left = Math.max(0, Math.min(mw - 160, Math.round((mw * cropBox.x) / 100)));
+        top = Math.max(0, Math.min(mh - 120, Math.round((mh * cropBox.y) / 100)));
+        cropW = Math.max(160, Math.min(mw - left, Math.round((mw * cropBox.width) / 100)));
+        cropH = Math.max(120, Math.min(mh - top, Math.round((mh * cropBox.height) / 100)));
+      } else if (cropEdges) {
+        // Safe default TV broadcast margin trim: removes corner logos & bottom ticker bar
+        left = Math.round(mw * 0.06);
+        top = Math.round(mh * 0.1);
+        cropW = Math.max(200, Math.round(mw * 0.88));
+        cropH = Math.max(150, Math.round(mh * 0.72));
+      }
+
+      if (left > 0 || top > 0 || cropW < mw || cropH < mh) {
+        workingBuffer = await sharp(buffer)
+          .extract({ left, top, width: cropW, height: cropH })
+          .toBuffer();
+      }
+    }
+
+    // Second pass: aspect-aware 16:9 subject alignment so faces/subjects sit in the clean upper-middle
+    // window (y=85..475) above the bottom headline gradient scrim and below the top brand badges.
+    const croppedMeta = await sharp(workingBuffer).metadata();
+    const cw = croppedMeta.width || 0;
+    const ch = croppedMeta.height || 0;
+    if (cw >= 160 && ch >= 120) {
+      const srcRatio = cw / ch;
+      let alignLeft = 0;
+      let alignTop = 0;
+      let alignW = cw;
+      let alignH = ch;
+
+      if (srcRatio < TARGET_RATIO - 0.02) {
+        // Taller than 16:9: keep full width, slice height biased toward upper subject window
+        alignW = cw;
+        alignH = Math.max(100, Math.min(ch, Math.round(cw / TARGET_RATIO)));
+        const verticalSlack = Math.max(0, ch - alignH);
+        const bias =
+          subjectGravity === 'top' ? 0.1 : subjectGravity === 'upper' ? 0.24 : 0.4;
+        alignTop = Math.min(verticalSlack, Math.round(verticalSlack * bias));
+      } else if (srcRatio > TARGET_RATIO + 0.02) {
+        // Wider than 16:9: keep full height, center horizontally
+        alignH = ch;
+        alignW = Math.max(160, Math.min(cw, Math.round(ch * TARGET_RATIO)));
+        alignLeft = Math.max(0, Math.round((cw - alignW) / 2));
+      }
+
+      if (alignLeft > 0 || alignTop > 0 || alignW < cw || alignH < ch) {
+        workingBuffer = await sharp(workingBuffer)
+          .extract({ left: alignLeft, top: alignTop, width: alignW, height: alignH })
+          .toBuffer();
+      }
+    }
+  } catch {
+    workingBuffer = buffer;
+  }
+
+  return sharp(workingBuffer)
+    .resize(TARGET_W, TARGET_H, { fit: 'cover', position: 'centre', kernel: 'lanczos3' })
+    .jpeg({ quality: 92 })
+    .toBuffer();
+}
+
 async function createEditedFeaturedImage(params: {
   videoId?: string;
   thumbnailUrl?: string;
@@ -1424,6 +1657,8 @@ async function createEditedFeaturedImage(params: {
   preGeneratedBuffer?: Buffer;
   preGeneratedCredit?: string;
   preGeneratedCropEdges?: boolean;
+  preGeneratedCropBox?: VisionCropBox;
+  preGeneratedSubjectGravity?: VisionSubjectGravity;
   preGeneratedPhotoKey?: string;
   usedPhotoKeys?: Set<string>;
 }): Promise<{
@@ -1436,6 +1671,8 @@ async function createEditedFeaturedImage(params: {
   imageSource: 'nvidia_flux' | 'wikimedia' | 'video_frame' | 'studio_backdrop';
   photoKey?: string;
   cropEdges?: boolean;
+  cropBox?: VisionCropBox;
+  subjectGravity?: VisionSubjectGravity;
   visionReason?: string;
   nvidiaModel?: string;
   usedPrompt?: string;
@@ -1454,6 +1691,8 @@ async function createEditedFeaturedImage(params: {
     preGeneratedBuffer,
     preGeneratedCredit,
     preGeneratedCropEdges = false,
+    preGeneratedCropBox,
+    preGeneratedSubjectGravity,
     preGeneratedPhotoKey,
     usedPhotoKeys,
   } = params;
@@ -1465,6 +1704,8 @@ async function createEditedFeaturedImage(params: {
     : 'studio_backdrop';
   let resolvedPhotoKey = preGeneratedPhotoKey;
   let cropEdges = preGeneratedCropEdges;
+  let cropBox: VisionCropBox | undefined = preGeneratedCropBox;
+  let subjectGravity: VisionSubjectGravity = preGeneratedSubjectGravity || 'upper';
   let visionReason: string | undefined;
   let nvidiaModel: string | undefined;
   let usedPrompt: string | undefined;
@@ -1487,8 +1728,9 @@ async function createEditedFeaturedImage(params: {
     }
   }
 
-  // PRIORITY 1: Real in-video frames (maxres1/2/3 -> sd1/2/3) verified by Gemini Vision
+  // PRIORITY 1: Real in-video frames (maxres1/2/3 -> sd1/2/3) verified & precisely cropped by Gemini Vision
   let backupVideoFrame: InVideoFrameCandidate | null = null;
+  let visionRejectedAllVideoFrames = false;
   if (!baseBuffer && (videoId || thumbnailUrl)) {
     const tFrame = Date.now();
     const videoFrames = await fetchInVideoFrameCandidates({
@@ -1521,16 +1763,23 @@ async function createEditedFeaturedImage(params: {
           usedPhotoKeys?.add(chosen.photoKey);
           imageSource = 'video_frame';
           cropEdges = visionPick.cropEdges;
+          cropBox = visionPick.cropBox;
+          subjectGravity = visionPick.subjectGravity;
           visionReason = visionPick.reason;
         }
+      } else if (visionPick && visionPick.bestIndex === 0) {
+        // Vision explicitly rejected ALL video frames (e.g., red TV breaking-news text slate / promo card)
+        visionRejectedAllVideoFrames = true;
+        visionReason = visionPick.reason;
       } else if (!visionPick && imageEngine !== 'wikimedia') {
-        // Vision unavailable -> still use clean middle in-video frame with ticker crop
+        // Vision unavailable -> use clean middle in-video frame with safe TV-margin crop
         baseBuffer = backupVideoFrame.buffer;
         resolvedCredit = frameCredit;
         resolvedPhotoKey = backupVideoFrame.photoKey;
         usedPhotoKeys?.add(backupVideoFrame.photoKey);
         imageSource = 'video_frame';
         cropEdges = true;
+        subjectGravity = 'upper';
       }
     }
     basePhotoMs += Date.now() - tFrame;
@@ -1553,12 +1802,14 @@ async function createEditedFeaturedImage(params: {
       resolvedPhotoKey = cleanPhoto.photoKey;
       imageSource = 'wikimedia';
       cropEdges = false;
+      cropBox = cleanPhoto.cropBox;
+      subjectGravity = cleanPhoto.subjectGravity || 'upper';
       visionReason = cleanPhoto.visionReason || visionReason;
     }
   }
 
-  // PRIORITY 3: Backup unused in-video frame if Wikimedia had zero relevant unique photos
-  if (!baseBuffer && backupVideoFrame) {
+  // PRIORITY 3: Backup unused in-video frame ONLY when Vision did NOT reject the frames as text slates
+  if (!baseBuffer && backupVideoFrame && !visionRejectedAllVideoFrames) {
     const pureChannel = formatPureHindiChannelName(photoCredit);
     baseBuffer = backupVideoFrame.buffer;
     resolvedCredit = pureChannel ? `वीडियो दृश्य: ${pureChannel}` : 'वीडियो समाचार दृश्य';
@@ -1566,6 +1817,7 @@ async function createEditedFeaturedImage(params: {
     usedPhotoKeys?.add(backupVideoFrame.photoKey);
     imageSource = 'video_frame';
     cropEdges = true;
+    subjectGravity = 'upper';
   }
 
   let rawImageId: string | undefined;
@@ -1573,37 +1825,18 @@ async function createEditedFeaturedImage(params: {
   let basePipeline: ReturnType<typeof sharp>;
 
   if (baseBuffer) {
-    let workingBuffer = baseBuffer;
-    if (cropEdges) {
-      try {
-        const meta = await sharp(baseBuffer).metadata();
-        const mw = meta.width || 0;
-        const mh = meta.height || 0;
-        if (mw >= 400 && mh >= 240) {
-          // Trim top channel watermarks (8%) and bottom TV ticker bars (14%) cleanly
-          const left = Math.round(mw * 0.04);
-          const top = Math.round(mh * 0.08);
-          const cropW = Math.max(200, Math.round(mw * 0.92));
-          const cropH = Math.max(150, Math.round(mh * 0.78));
-          workingBuffer = await sharp(baseBuffer)
-            .extract({ left, top, width: cropW, height: cropH })
-            .toBuffer();
-        }
-      } catch {
-        workingBuffer = baseBuffer;
-      }
-    }
+    const alignedBuffer = await alignPhotoToBanner1200x675({
+      buffer: baseBuffer,
+      cropBox,
+      cropEdges,
+      subjectGravity,
+    });
 
-    const normalizedRaw = await sharp(workingBuffer)
-      .resize(1200, 675, { fit: 'cover', position: 'attention' })
-      .jpeg({ quality: 88 })
-      .toBuffer();
-    const rawStored = storeEditedImage(normalizedRaw, resolvedCredit || 'Real Editorial Photo');
+    const rawStored = storeEditedImage(alignedBuffer, resolvedCredit || 'Real Editorial Photo');
     rawImageId = rawStored.imageId;
     rawImageUrl = rawStored.imageUrl;
 
-    basePipeline = sharp(workingBuffer)
-      .resize(1200, 675, { fit: 'cover', position: 'attention' })
+    basePipeline = sharp(alignedBuffer)
       .modulate({ saturation: 1.04, brightness: 1.01 })
       .sharpen();
   } else {
@@ -1617,30 +1850,30 @@ async function createEditedFeaturedImage(params: {
           </linearGradient>
         </defs>
         <rect width="1200" height="675" fill="url(#bgGrad)"/>
-        <circle cx="980" cy="140" r="240" fill="#B51F2B" fill-opacity="0.14"/>
+        <circle cx="980" cy="140" r="240" fill="#B51F2B" fill-opacity="0.16"/>
         <circle cx="220" cy="520" r="280" fill="#2B4C7E" fill-opacity="0.18"/>
       </svg>`
     );
     basePipeline = sharp(fallbackBackdrop).resize(1200, 675);
-    resolvedCredit = photoCredit?.trim() || 'लोकल न्यूज़ बिलासपुर डेस्क';
+    resolvedCredit = 'लोकल न्यूज़ बिलासपुर डेस्क';
     imageSource = 'studio_backdrop';
   }
 
   const rawNormalizedHeadline = normalizeDevanagariDigits(headline);
   const cleanHeadline = rawNormalizedHeadline.replace(/\s+/g, ' ').trim();
-  const maxChars = cleanHeadline.length > 74 ? 46 : 40;
+  const maxChars = cleanHeadline.length > 70 ? 44 : 38;
   const lines = wrapEditorialHeadline(cleanHeadline, maxChars, 2);
   const fontSize =
-    lines.length > 1 ? (cleanHeadline.length > 68 ? 36 : 40) : 44;
+    lines.length > 1 ? (cleanHeadline.length > 64 ? 36 : 40) : 44;
   const rawCat = enforcePureHindiText((category || 'बिलासपुर').trim());
-  const shortCat = rawCat.length > 18 ? rawCat.slice(0, 18) : rawCat;
+  const shortCat = truncateDevanagariWordsSafe(rawCat, 18) || 'बिलासपुर';
   const catLabel = escapeSvgXml(shortCat);
-  const pillWidth = Math.max(92, Math.min(215, shortCat.length * 12 + 36));
-  const pillRight = 1098;
+  const pillWidth = Math.max(96, Math.min(220, shortCat.length * 12 + 38));
+  const pillRight = 1096;
   const pillX = pillRight - pillWidth;
   const pillCenterX = pillX + pillWidth / 2;
 
-  const lineStartY = lines.length > 1 ? 528 : 566;
+  const lineStartY = lines.length > 1 ? 526 : 566;
   const lineStep = lines.length > 1 && fontSize <= 36 ? 48 : 52;
   const headlineTspans = lines
     .map(
@@ -1649,7 +1882,8 @@ async function createEditedFeaturedImage(params: {
     )
     .join('\n');
 
-  const creditLabel = `फाइल फोटो: ${resolvedCredit.slice(0, 44)}`;
+  const safeCredit = truncateDevanagariWordsSafe(resolvedCredit, 42);
+  const creditLabel = `फाइल फोटो: ${safeCredit}`;
   const creditText = escapeSvgXml(creditLabel);
 
   const brandOverlays = await getBrandOverlays();
@@ -1663,22 +1897,22 @@ async function createEditedFeaturedImage(params: {
   const svgOverlay = Buffer.from(`<svg width="1200" height="675" viewBox="0 0 1200 675" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="topScrim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0f172a" stop-opacity="0.26"/>
+      <stop offset="0%" stop-color="#0f172a" stop-opacity="0.34"/>
       <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
     </linearGradient>
     <linearGradient id="bottomScrim" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#0b1120" stop-opacity="0"/>
-      <stop offset="38%" stop-color="#0b1120" stop-opacity="0.46"/>
-      <stop offset="72%" stop-color="#0b1120" stop-opacity="0.82"/>
-      <stop offset="100%" stop-color="#0b1120" stop-opacity="0.94"/>
+      <stop offset="32%" stop-color="#0b1120" stop-opacity="0.38"/>
+      <stop offset="68%" stop-color="#0b1120" stop-opacity="0.82"/>
+      <stop offset="100%" stop-color="#0b1120" stop-opacity="0.95"/>
     </linearGradient>
     <filter id="lnbShadow" x="-5%" y="-10%" width="110%" height="130%">
-      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000000" flood-opacity="0.72"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000000" flood-opacity="0.78"/>
     </filter>
   </defs>
 
-  <rect width="1200" height="140" fill="url(#topScrim)"/>
-  <rect x="0" y="245" width="1200" height="430" fill="url(#bottomScrim)"/>
+  <rect width="1200" height="120" fill="url(#topScrim)"/>
+  <rect x="0" y="310" width="1200" height="365" fill="url(#bottomScrim)"/>
 
   ${fallbackBadges}
 
@@ -1719,6 +1953,8 @@ async function createEditedFeaturedImage(params: {
     imageSource,
     photoKey: resolvedPhotoKey,
     cropEdges,
+    cropBox,
+    subjectGravity,
     visionReason,
     nvidiaModel,
     usedPrompt,
@@ -2948,19 +3184,146 @@ Return:
   }
 }
 
+interface RecentPublishedStoryRef {
+  title: string;
+  slug?: string;
+  focusKeyword?: string;
+  publishedAt?: string;
+}
+
+const STORY_DEDUPE_STOPWORDS = new Set([
+  // English generic regional news words
+  'bilaspur', 'chhattisgarh', 'cg', 'news', 'today', 'latest', 'breaking', 'live',
+  'update', 'updates', 'hindi', 'report', 'video', 'watch', 'local', 'india',
+  'raipur', 'mp', 'ibc24', 'bansal', 'bhaskar', 'patrika', 'lalluram', 'inh',
+  'news18', 'news24', 'zeempcg', 'zee', 'tak', 'express', 'samachar', 'khabar',
+  'aaj', 'ki', 'ke', 'ka', 'ko', 'se', 'me', 'mein', 'par', 'aur', 'the', 'and',
+  'for', 'with', 'from', 'that', 'this', 'have', 'has', 'are', 'was', 'were',
+  // Hindi generic regional news & function words
+  'बिलासपुर', 'छत्तीसगढ़', 'खबर', 'खबरें', 'ताजा', 'ताज़ा', 'बड़ी', 'ब्रेकिंग',
+  'न्यूज', 'न्यूज़', 'समाचार', 'लाइव', 'अपडेट', 'आज', 'की', 'के', 'का', 'को',
+  'में', 'से', 'पर', 'ने', 'है', 'हैं', 'था', 'थे', 'थी', 'और', 'या', 'एक',
+  'हुआ', 'हुई', 'हुए', 'किया', 'दिया', 'लिया', 'गया', 'गई', 'गए', 'रहा', 'रही',
+  'कर', 'करने', 'वाले', 'लिए', 'साथ', 'बाद', 'पहले', 'दौरान', 'लेकर', 'बताया',
+  'कहा', 'मिला', 'मिली', 'सामने', 'आया', 'आई', 'होगा', 'होगी', 'नहीं', 'भी', 'तो',
+  'तक', 'अब', 'फिर', 'इस', 'उस', 'उनके', 'अपनी', 'अपने', 'जिला', 'जिले', 'शहर',
+  'प्रदेश', 'राज्य', 'क्षेत्र', 'पुलिस', 'प्रशासन', 'सरकार', 'विभाग', 'मामला',
+  'मामले', 'जानकारी', 'रिपोर्ट', 'वीडियो',
+]);
+
+function extractDistinctiveStoryTokens(text: string): Set<string> {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&[a-z#0-9]+;/gi, ' ')
+    .replace(/[^\u0900-\u097Fa-z0-9\s-]/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const tokens = cleaned.split(' ').filter((tok) => {
+    if (!tok || tok.length < 3) return false;
+    if (/^\d+$/.test(tok) && tok.length < 4) return false;
+    return !STORY_DEDUPE_STOPWORDS.has(tok);
+  });
+  return new Set(tokens);
+}
+
+function areStoriesLexicallyDuplicate(textA: string, textB: string): boolean {
+  const tokensA = extractDistinctiveStoryTokens(textA);
+  const tokensB = extractDistinctiveStoryTokens(textB);
+  if (tokensA.size < 2 || tokensB.size < 2) return false;
+
+  let shared = 0;
+  let longShared = 0;
+  for (const t of tokensA) {
+    if (tokensB.has(t)) {
+      shared++;
+      if (t.length >= 5) longShared++;
+    }
+  }
+  if (shared === 0) return false;
+  const minSize = Math.min(tokensA.size, tokensB.size);
+  const overlapRatio = shared / minSize;
+  const unionSize = tokensA.size + tokensB.size - shared;
+  const jaccard = unionSize > 0 ? shared / unionSize : 0;
+
+  // Duplicate if >= 3 distinctive keywords match (or >= 2 long proper-noun tokens with >= 45% overlap)
+  return (
+    shared >= 3 ||
+    (longShared >= 2 && overlapRatio >= 0.45) ||
+    jaccard >= 0.42
+  );
+}
+
+async function fetchRecentWordPressPosts(
+  siteUrl?: string,
+  limit = 35
+): Promise<RecentPublishedStoryRef[]> {
+  const rawUrl = (siteUrl || process.env.WP_SITE_URL || '').trim();
+  if (!rawUrl) return [];
+  try {
+    const base = validateExternalWpUrl(rawUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const resp = await fetch(
+      `${base}/wp-json/wp/v2/posts?per_page=${Math.min(50, Math.max(10, limit))}&_fields=id,slug,title,date`,
+      {
+        headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
+        signal: controller.signal,
+      }
+    ).finally(() => clearTimeout(timer));
+    if (!resp.ok) return [];
+    const rows = (await resp.json()) as Array<{
+      slug?: string;
+      title?: { rendered?: string };
+      date?: string;
+    }>;
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .map((r) => ({
+        title: String(r.title?.rendered || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+          .replace(/&amp;/g, '&')
+          .replace(/&quot;/g, '"')
+          .replace(/\s+/g, ' ')
+          .trim(),
+        slug: String(r.slug || '').trim(),
+        publishedAt: r.date,
+      }))
+      .filter((r) => r.title.length > 5);
+  } catch {
+    return [];
+  }
+}
+
 async function selectBestBilaspurStories(
   candidates: YouTubeVideoItem[],
   limit: number,
-  query: string
+  query: string,
+  recentPublishedStories: RecentPublishedStoryRef[] = []
 ): Promise<YouTubeVideoItem[]> {
   if (candidates.length === 0) return [];
-  const pool = candidates.slice(0, 25);
+
+  // Layer 1A: Fast lexical dedupe against live WordPress posts & recent published log
+  const nonDupCandidates = candidates.filter((v) => {
+    const candidateSig = `${v.title} ${v.snippet.slice(0, 120)}`;
+    return !recentPublishedStories.some((pub) =>
+      areStoriesLexicallyDuplicate(
+        candidateSig,
+        `${pub.title} ${pub.slug || ''} ${pub.focusKeyword || ''}`
+      )
+    );
+  });
+
+  if (nonDupCandidates.length === 0) return [];
+  const pool = nonDupCandidates.slice(0, 28);
 
   // Strongly prioritize focused single-event videos over generic daily news bulletins/roundups
   const focusedOnly = pool.filter(
     (v) => !isMultiNewsBulletinTitle(v.title, v.fullDescription || v.snippet)
   );
-  const workingPool = focusedOnly.length >= limit ? focusedOnly : pool;
+  const workingPool = focusedOnly.length >= Math.min(limit, 3) ? focusedOnly : pool;
 
   const sortedPool = [...workingPool].sort((a, b) => {
     const aMulti = isMultiNewsBulletinTitle(a.title, a.fullDescription || a.snippet) ? 1 : 0;
@@ -2968,13 +3331,25 @@ async function selectBestBilaspurStories(
     return aMulti - bMulti;
   });
 
-  const fallbackPick = () =>
-    sortedPool.slice(0, limit).map((v, idx) => ({
-      ...v,
-      editorialScore: Math.max(60, 88 - idx * 2),
-      bestAngle: 'Lead with core civic/regional impact in Bilaspur',
-      cleanBannerTitle: v.title.slice(0, 58),
-    }));
+  // Fallback picker (ONLY used if Gemini API is unavailable) — still strictly deduplicates within batch!
+  const fallbackPick = () => {
+    const chosen: YouTubeVideoItem[] = [];
+    for (const v of sortedPool) {
+      const sig = `${v.title} ${v.snippet.slice(0, 120)}`;
+      const dupInBatch = chosen.some((c) =>
+        areStoriesLexicallyDuplicate(sig, `${c.title} ${c.snippet.slice(0, 120)}`)
+      );
+      if (dupInBatch) continue;
+      chosen.push({
+        ...v,
+        editorialScore: Math.max(60, 88 - chosen.length * 2),
+        bestAngle: 'बिलासपुर और स्थानीय नागरिकों पर पड़ने वाले सीधे असर से खबर की शुरुआत करें।',
+        cleanBannerTitle: truncateDevanagariWordsSafe(enforcePureHindiText(v.title), 54),
+      });
+      if (chosen.length >= limit) break;
+    }
+    return chosen;
+  };
 
   if (!process.env.GEMINI_API_KEY?.trim()) {
     return fallbackPick();
@@ -2989,21 +3364,40 @@ async function selectBestBilaspurStories(
       )
       .join('\n');
 
+    const recentDigest =
+      recentPublishedStories.length > 0
+        ? recentPublishedStories
+            .slice(0, 32)
+            .map(
+              (r, i) =>
+                `${i + 1}. ${r.title}${r.slug ? ` [slug: ${r.slug}]` : ''}${r.focusKeyword ? ` [kw: ${r.focusKeyword}]` : ''}`
+            )
+            .join('\n')
+        : 'None';
+
     const resp = await ai.models.generateContent({
       model: 'gemini-3.1-flash-lite',
-      contents: `You are Chief News Editor for Local News Bilaspur (localnews.developerbilaspur.in).
+      contents: `You are Chief News Editor & Deduplication Gatekeeper for Local News Bilaspur (localnews.developerbilaspur.in).
 Review these ${sortedPool.length} candidate YouTube videos fetched for "${query}".
-Select the TOP ${Math.min(limit, sortedPool.length)} strongest, genuinely newsworthy Bilaspur/Chhattisgarh stories.
-CRITICAL EDITORIAL RULES:
-1. STRONGLY PREFER focused single-event Bilaspur news reports (multiBulletin=false) over generic daily bulletins ("ताजा खबरें", "समाचार बुलेटिन", "सरकारी योजनाओं की जानकारी", "25 बड़ी खबरें", "Fatafat Samachar"). NEVER pick a generic daily roundup when concrete single-event news reports are available!
-2. Drop duplicate stories covering the exact same event, non-news promos/vlogs, generic channel broadcasts, or clickbait without a concrete real-world event.
-For each selected story return:
+Select UP TO ${Math.min(limit, sortedPool.length)} UNIQUE, genuinely fresh, newsworthy Bilaspur/Chhattisgarh stories.
+
+CRITICAL ZERO-DUPLICATE & EDITORIAL RULES:
+1. STRICT ALREADY-PUBLISHED BLOCKER: Compare every candidate against the ALREADY PUBLISHED STORIES list below. If a candidate covers the SAME real-world incident, person/event (e.g. same reception/wedding, same train, same court order, same arrest, same protest, same baby world record, same voter list demand), EVEN FROM A DIFFERENT CHANNEL OR DIFFERENT WORDING, you MUST EXCLUDE IT!
+2. STRICT SAME-BATCH EVENT CLUSTERING: If 2 or more candidates in the list cover the SAME real-world event (e.g. multiple TV channels uploading the same news), pick ONLY ONE (the clearest, most detailed report) and DROP ALL OTHER COPIES!
+3. QUALITY OVER COUNT: It is BETTER to return fewer than ${limit} stories (even 1, 2, or 0) than to publish a duplicate story or generic filler!
+4. STRONGLY PREFER focused single-event Bilaspur news reports (multiBulletin=false) over generic daily bulletins ("ताजा खबरें", "समाचार बुलेटिन", "सरकारी योजनाओं की जानकारी", "25 बड़ी खबरें", "Fatafat Samachar"). Drop non-news promos/vlogs/clickbait.
+
+For each UNIQUE selected story return:
 - videoId
+- eventKey (3-5 lowercase English words uniquely naming the core real-world event, e.g. "bilaspur-goa-special-train" — NO two selected items may share the same event!)
 - editorialScore (integer 1-100 based on Bilaspur relevance, single-story clarity, public impact, and freshness)
 - bestAngle (1 crisp sentence in Hindi telling the writer the strongest verified news angle to lead with)
-- cleanBannerTitle (punchy <= 56 character 100% pure Devanagari Hindi single-story headline with NO English words/acronyms, NO channel names, and NO "25 बड़ी खबरें" wording)
+- cleanBannerTitle (punchy 32-52 character 100% pure Devanagari Hindi single-story headline with COMPLETE WORDS, NO English words/acronyms, NO channel names, NO mid-word cutoffs)
 
-Candidates:
+ALREADY PUBLISHED RECENT STORIES ON WEBSITE (DO NOT REPEAT ANY OF THESE EVENTS):
+${recentDigest}
+
+NEW CANDIDATE VIDEOS:
 ${digest}`,
       config: {
         responseMimeType: 'application/json',
@@ -3016,12 +3410,14 @@ ${digest}`,
                 type: Type.OBJECT,
                 properties: {
                   videoId: { type: Type.STRING },
+                  eventKey: { type: Type.STRING },
                   editorialScore: { type: Type.NUMBER },
                   bestAngle: { type: Type.STRING },
                   cleanBannerTitle: { type: Type.STRING },
                 },
                 required: [
                   'videoId',
+                  'eventKey',
                   'editorialScore',
                   'bestAngle',
                   'cleanBannerTitle',
@@ -3037,6 +3433,7 @@ ${digest}`,
     const parsed = JSON.parse((resp.text ?? '{}').trim()) as {
       selected?: Array<{
         videoId: string;
+        eventKey?: string;
         editorialScore: number;
         bestAngle: string;
         cleanBannerTitle: string;
@@ -3046,11 +3443,27 @@ ${digest}`,
     const byId = new Map(sortedPool.map((v) => [v.videoId, v]));
     const ranked: YouTubeVideoItem[] = [];
     const pickedIds = new Set<string>();
+    const pickedEventKeys = new Set<string>();
 
     for (const pick of parsed.selected ?? []) {
       const base = byId.get(pick.videoId);
       if (!base || pickedIds.has(pick.videoId)) continue;
+      const normEvent = cleanSeoSlug(pick.eventKey || '', base.title);
+      if (normEvent && pickedEventKeys.has(normEvent)) continue;
+
+      // Double-check against already picked batch items lexically
+      const pickSig = `${base.title} ${pick.cleanBannerTitle || ''} ${pick.eventKey || ''}`;
+      if (
+        ranked.some((r) =>
+          areStoriesLexicallyDuplicate(pickSig, `${r.title} ${r.cleanBannerTitle || ''}`)
+        )
+      ) {
+        continue;
+      }
+
       pickedIds.add(pick.videoId);
+      if (normEvent) pickedEventKeys.add(normEvent);
+
       ranked.push({
         ...base,
         editorialScore: Math.max(
@@ -3058,29 +3471,16 @@ ${digest}`,
           Math.min(100, Math.round(Number(pick.editorialScore) || 80))
         ),
         bestAngle: pick.bestAngle || 'बिलासपुर की मुख्य खबर पर केंद्रित रिपोर्ट',
-        cleanBannerTitle: enforcePureHindiText(
-          pick.cleanBannerTitle || base.title
-        ).slice(0, 58),
+        cleanBannerTitle: truncateDevanagariWordsSafe(
+          enforcePureHindiText(pick.cleanBannerTitle || base.title),
+          54
+        ),
       });
       if (ranked.length >= limit) break;
     }
 
-    if (ranked.length === 0) return fallbackPick();
-
-    if (ranked.length < limit) {
-      for (const item of sortedPool) {
-        if (pickedIds.has(item.videoId)) continue;
-        pickedIds.add(item.videoId);
-        ranked.push({
-          ...item,
-          editorialScore: 70,
-          bestAngle: 'Lead with core regional developments',
-          cleanBannerTitle: item.title.slice(0, 58),
-        });
-        if (ranked.length >= limit) break;
-      }
-    }
-
+    // NEVER backfill dropped duplicates! If Gemini legitimately rejected all candidates as already covered,
+    // return the exact unique set (even if < limit or empty).
     return ranked.sort(
       (a, b) => (b.editorialScore ?? 0) - (a.editorialScore ?? 0)
     );
@@ -3216,6 +3616,33 @@ function computeRankMathSeoScore(params: {
   return Math.min(100, score);
 }
 
+function splitDenseParagraphForReadability(para: string, maxChars = 340): string[] {
+  const clean = para.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  // Split cleanly at Devanagari purna viram (।) or sentence punctuation for crisp mobile scannability
+  const sentences = clean
+    .split(/(?<=[।!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (sentences.length < 2) return [clean];
+
+  const chunks: string[] = [];
+  let bucket = '';
+  for (const s of sentences) {
+    const next = bucket ? `${bucket} ${s}` : s;
+    if (next.length <= maxChars || !bucket) {
+      bucket = next;
+    } else {
+      chunks.push(bucket);
+      bucket = s;
+    }
+  }
+  if (bucket) chunks.push(bucket);
+  return chunks;
+}
+
 function composeLocalNewsBilaspurHtml(params: {
   leadSummary: string;
   keyFacts: string[];
@@ -3224,6 +3651,7 @@ function composeLocalNewsBilaspurHtml(params: {
   stats?: Array<{ value: string; label: string; barPercent?: number }>;
   sections: Array<{ heading: string; paragraphs: string[] }>;
   backgroundContext?: string;
+  faqItems?: Array<{ question: string; answer: string }>;
   channelName?: string;
   sourceUrl?: string;
 }): string {
@@ -3235,6 +3663,7 @@ function composeLocalNewsBilaspurHtml(params: {
     stats,
     sections,
     backgroundContext,
+    faqItems,
     channelName,
     sourceUrl,
   } = params;
@@ -3324,8 +3753,8 @@ function composeLocalNewsBilaspurHtml(params: {
     if (!sec.heading?.trim()) continue;
     blocks.push(`<h2>${escapeHtmlText(sec.heading.trim())}</h2>`);
     for (const para of sec.paragraphs ?? []) {
-      if (para.trim()) {
-        blocks.push(`<p>${escapeHtmlText(para.trim())}</p>`);
+      for (const crispPara of splitDenseParagraphForReadability(para)) {
+        blocks.push(`<p>${escapeHtmlText(crispPara)}</p>`);
       }
     }
   }
@@ -3333,6 +3762,23 @@ function composeLocalNewsBilaspurHtml(params: {
   if (backgroundContext && backgroundContext.trim()) {
     blocks.push(
       `<div class="lnb-context"><h3>पृष्ठभूमि</h3><p>${escapeHtmlText(backgroundContext.trim())}</p></div>`
+    );
+  }
+
+  const validFaqs = Array.isArray(faqItems)
+    ? faqItems
+        .filter((f) => f?.question?.trim() && f?.answer?.trim())
+        .slice(0, 3)
+    : [];
+  if (validFaqs.length > 0) {
+    const faqHtml = validFaqs
+      .map(
+        (f) =>
+          `<div class="lnb-faq-item"><h4>${escapeHtmlText(f.question.trim())}</h4><p>${escapeHtmlText(f.answer.trim())}</p></div>`
+      )
+      .join('');
+    blocks.push(
+      `<div class="lnb-faq"><h3>प्रमुख सवाल-जवाब</h3>${faqHtml}</div>`
     );
   }
 
@@ -3523,13 +3969,14 @@ Exact Local News Bilaspur Editorial Requirements:
 - Requested Beat Hint: ${activeStory?.category || category}
 - Target Length: ~${Math.max(480, wordCount)} words (rich broadsheet depth with concrete verified names, dates, numbers, locations, and impacts — NEVER thin 2-line filler!)
 - "headline": Format in ${language === 'Hindi' ? 'Hindi starting with or naturally featuring the English focusKeyword' : language} as "<English Focus Keyword / स्थान>: <स्पष्ट मुख्य घटना और असर>" for THIS SINGLE STORY (e.g. "Bilaspur Nagar Nigam: अतिक्रमण कार्रवाई विवाद में महिला जोन कमिश्नर ने सभापति पर लगाए आरोप, कलेक्टर ने दिए जांच के आदेश").
+- "bannerHeadline": Crisp, punchy **30 to 52 character** 100% pure Devanagari Hindi headline designed specifically for the 1200x675 featured image banner (COMPLETE words ONLY, NO English acronyms, NO trailing punctuation, NO filler).
 - "excerpt": Crisp 2-sentence editorial subtitle summary in ${language === 'Hindi' ? 'Hindi' : language} shown right below the headline (160 to 230 characters, full complete sentences).
 - "leadSummary": Crisp 2-3 sentence lead paragraph in ${language === 'Hindi' ? 'Hindi incorporating the exact English focusKeyword' : language}, summarizing Who, What, Where, When, and Why for this single story.
-- "sections": Exactly 4 structured body sections (or 3 if facts are compact), each with a crisp, natural newsy subheading ("heading") and 2 substantive factual paragraphs ("paragraphs") with real verified details. Naturally include the English "focusKeyword" in at least one section heading and 2-3 times across body paragraphs.
+- "sections": Exactly 4 systematically ordered body sections (or 3 if facts are compact) following clean broadsheet progression: (1) मुख्य घटनाक्रम / क्या हुआ, (2) प्रमुख विवरण और नागरिकों पर असर, (3) प्रशासन/अधिकारियों की कार्रवाई या बयान, (4) आगे क्या होगा / जरूरी जानकारी. Each section MUST have a crisp newsy H2 "heading" and 2 SHORT, easily readable mobile-friendly paragraphs (STRICTLY 2-3 short sentences / 35-55 words per paragraph — ZERO walls of text!). Naturally include the English "focusKeyword" in at least one section heading and 2-3 times across body paragraphs.
 - "keyFacts": Exactly 4 concise bullet points for the "मुख्य बिंदु" box where EACH bullet starts with the EXACT matching natural section subheading followed by ":" and a 1-sentence factual takeaway. NEVER write robotic labels like "मुख्य बिंदु समय:", "मुख्य बिंदु स्थान:", "प्रभावित क्षेत्र:", or "मुख्य बिंदु यात्री सलाह:"!
 - "stats": Array of 1 to 2 verified numeric highlight cards ({ "value": short crisp number/date/percentage like "27 ट्रेनें" or "18 प्रतिशत" or "6 से 18 दिसंबर", "label": concise 8-14 word factual description, "barPercent": optional integer 15-95 ONLY if it represents a percentage/ratio, otherwise 0 }). Only include real verified numbers from this story; return [] if none exist.
 - "statFigure" & "statCaption": Mirror the first item of "stats" (or "" if none).
-- "backgroundContext": 1 rich contextual paragraph (2-3 sentences) for the "पृष्ठभूमि" context card explaining relevant local/institutional background in Bilaspur/Chhattisgarh.
+- "backgroundContext": 1 rich contextual paragraph (2-3 short sentences) for the "पृष्ठभूमि" context card explaining relevant local/institutional background in Bilaspur/Chhattisgarh.
 - "photoSearchQuery": 3 to 5 English words describing a clean, real-world editorial photograph to search on Wikimedia Commons matching this story's physical setting (e.g. "Indian Railways Bilaspur train station", "National Highway India traffic", "High Court Bilaspur building", "India government hospital", "Chhattisgarh government office building"). NEVER include words like "logo", "poster", "youtube", "thumbnail", or "text".
 - "suggestedCategory": Choose ONE exact category matching localnews.developerbilaspur.in navigation: "बिलासपुर", "छत्तीसगढ़", "देश", "दुनिया", "राजनीति", "अपराध", "शिक्षा", "रोज़गार", "स्वास्थ्य", "व्यापार", "खेल", or "मनोरंजन".
 - GOOGLE NEWS & RANK MATH SEO REQUIREMENTS (CRITICAL):
@@ -3539,7 +3986,7 @@ Exact Local News Bilaspur Editorial Requirements:
   - "seoTitle": Strictly 42 to 58 characters (never over 60), front-loading the English "focusKeyword" followed by crisp ${language === 'Hindi' ? 'Hindi' : language} context for high Google Search & Discover CTR.
   - "metaDescription": Strictly 125 to 154 characters (never over 158), opening with the English "focusKeyword" + crisp ${language === 'Hindi' ? 'Hindi' : language} factual impact.
   - "imageAltText": Descriptive 8 to 14 word editorial image alt text containing the exact English "focusKeyword".
-  - "faqItems": 2 crisp reader-intent Q&A items ({ "question", "answer" } with concise 1-sentence answers) in ${language === 'Hindi' ? 'Hindi (with English focusKeyword where natural)' : language}.
+  - "faqItems": 2 to 3 crisp reader-intent Q&A items ({ "question", "answer" } with direct, helpful 1-2 sentence answers) in ${language === 'Hindi' ? 'Hindi (with English focusKeyword where natural)' : language}.
   - "suggestedTags": 4 to 6 relevant WordPress tags including the English "focusKeyword" plus relevant English & Hindi tags for THIS single story.
   - "slug": Strictly 100% lowercase hyphenated **ENGLISH** ASCII URL permalink containing the English "focusKeyword" (e.g. "bilaspur-nagar-nigam-encroachment-dispute-probe", 4 to 7 English words, max 65 chars — NO Hindi or transliterated words like ka/ki/ke/mein).
 - "whatsappAlert": Crisp 2-3 line breaking bulletin for WhatsApp Channels in ${language === 'Hindi' ? 'Hindi' : language}.
@@ -3588,6 +4035,7 @@ Exact Local News Bilaspur Editorial Requirements:
             type: Type.OBJECT,
             properties: {
               headline: { type: Type.STRING },
+              bannerHeadline: { type: Type.STRING },
               slug: { type: Type.STRING },
               excerpt: { type: Type.STRING },
               leadSummary: { type: Type.STRING },
@@ -3655,6 +4103,7 @@ Exact Local News Bilaspur Editorial Requirements:
             },
             required: [
               'headline',
+              'bannerHeadline',
               'slug',
               'excerpt',
               'leadSummary',
@@ -3719,7 +4168,7 @@ Exact Local News Bilaspur Editorial Requirements:
       const nvRes = await callNvidiaChatJson({
         preferredModel: process.env.NVIDIA_WRITER_MODEL || 'minimaxai/minimax-m3.1-flash',
         systemPrompt:
-          'You are Senior Digital Editor for Local News Bilaspur (localnews.developerbilaspur.in). Return ONLY a valid JSON object with keys: headline, slug, excerpt, leadSummary, keyFacts (array of 4 strings formatted as "<Heading>: <Fact>"), statFigure, statCaption, stats (array of {value, label, barPercent}), sections (array of {heading, paragraphs}), backgroundContext, photoSearchQuery, faqItems (array of 2 {question, answer}), seoTitle, metaDescription, focusKeyword, secondaryKeywords (array of 3-4 strings), imageAltText, suggestedCategory, suggestedTags (array), whatsappAlert, telegramAlert. Write article body and summary in natural journalistic Hindi centered around a strictly ENGLISH focusKeyword (2-5 English words) and a 100% ENGLISH hyphenated slug permalink. No markdown fences.',
+          'You are Senior Digital Editor for Local News Bilaspur (localnews.developerbilaspur.in). Return ONLY a valid JSON object with keys: headline, bannerHeadline (30-52 char pure Devanagari Hindi banner title with complete words), slug, excerpt, leadSummary, keyFacts (array of 4 strings formatted as "<Heading>: <Fact>"), statFigure, statCaption, stats (array of {value, label, barPercent}), sections (array of {heading, paragraphs} with crisp 2-3 sentence paragraphs), backgroundContext, photoSearchQuery, faqItems (array of 2-3 {question, answer}), seoTitle, metaDescription, focusKeyword, secondaryKeywords (array of 3-4 strings), imageAltText, suggestedCategory, suggestedTags (array), whatsappAlert, telegramAlert. Write article body and summary in natural journalistic Hindi centered around a strictly ENGLISH focusKeyword (2-5 English words) and a 100% ENGLISH hyphenated slug permalink. No markdown fences.',
         userPrompt: prompt,
         temperature: 0.35,
         maxTokens: 5200,
@@ -3899,6 +4348,7 @@ ${recoveredDossier}`,
   if (isHindiMode) {
     for (const strKey of [
       'headline',
+      'bannerHeadline',
       'excerpt',
       'leadSummary',
       'statFigure',
@@ -3985,18 +4435,21 @@ ${recoveredDossier}`,
         }>
       ).filter((s) => s?.value?.trim() && s?.label?.trim())
     : [];
+  const parsedFaqs = Array.isArray(parsed.faqItems)
+    ? (parsed.faqItems as Array<{ question: string; answer: string }>).filter(
+        (f) => f?.question?.trim() && f?.answer?.trim()
+      )
+    : [];
   const suggestedTags = Array.isArray(parsed.suggestedTags)
     ? (parsed.suggestedTags as string[])
     : [];
 
-  // Enforce crisp Google Search / Rank Math lengths, English focusKeyword, and clean English permalink
-  const rawHeadline = String(parsed.headline || title || '')
+  // Layer 4.5 — Automated Editorial & Rank Math SEO Quality Gate
+  let rawHeadline = String(parsed.headline || title || '')
     .trim()
     .replace(/^([^\s:]{2,20}):\s*\1\s+/u, '$1: ');
-  parsed.headline = rawHeadline;
-  const cleanHeadline = rawHeadline;
 
-  const rawSlugCleaned = cleanSeoSlug(String(parsed.slug || ''), cleanHeadline);
+  const rawSlugCleaned = cleanSeoSlug(String(parsed.slug || ''), rawHeadline);
   const rawKwAscii = String(parsed.focusKeyword || '')
     .replace(/[^A-Za-z0-9\s-]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -4011,6 +4464,46 @@ ${recoveredDossier}`,
           .join(' ');
   parsed.focusKeyword = focusKeyword;
 
+  // Ensure English focusKeyword appears cleanly in headline, leadSummary, and at least one H2
+  if (
+    focusKeyword &&
+    !rawHeadline.toLowerCase().includes(focusKeyword.toLowerCase())
+  ) {
+    rawHeadline = `${focusKeyword}: ${rawHeadline}`;
+  }
+  parsed.headline = rawHeadline;
+  const cleanHeadline = rawHeadline;
+
+  // Build crisp word-boundary-safe Devanagari bannerHeadline (never chops Hindi words mid-grapheme)
+  const rawBannerSource = String(parsed.bannerHeadline || '').trim();
+  const cleanBannerBase = rawBannerSource
+    ? enforcePureHindiText(rawBannerSource)
+    : enforcePureHindiText(cleanHeadline.replace(/^[A-Za-z0-9\s-]+:\s*/, ''));
+  parsed.bannerHeadline = truncateDevanagariWordsSafe(
+    cleanBannerBase || enforcePureHindiText(cleanHeadline),
+    56
+  );
+
+  let leadSummaryStr = String(parsed.leadSummary || parsed.excerpt || '').trim();
+  if (
+    focusKeyword &&
+    leadSummaryStr &&
+    !leadSummaryStr.toLowerCase().includes(focusKeyword.toLowerCase())
+  ) {
+    leadSummaryStr = `${focusKeyword} से जुड़ी इस खबर के अनुसार, ${leadSummaryStr}`;
+    parsed.leadSummary = leadSummaryStr;
+  }
+
+  if (
+    focusKeyword &&
+    sections.length > 0 &&
+    !sections.some((s) =>
+      (s.heading || '').toLowerCase().includes(focusKeyword.toLowerCase())
+    )
+  ) {
+    sections[0].heading = `${focusKeyword}: ${sections[0].heading}`;
+  }
+
   parsed.slug = cleanSeoSlug(
     String(parsed.slug || focusKeyword),
     focusKeyword || cleanHeadline
@@ -4023,7 +4516,7 @@ ${recoveredDossier}`,
   parsed.seoTitle = truncateAtWordBoundary(seoTitleWithKw, 60);
 
   const rawMeta = String(
-    parsed.metaDescription || parsed.excerpt || parsed.leadSummary || ''
+    parsed.metaDescription || parsed.excerpt || leadSummaryStr || ''
   ).trim();
   const metaWithKw =
     focusKeyword && !rawMeta.toLowerCase().includes(focusKeyword.toLowerCase())
@@ -4060,15 +4553,15 @@ ${recoveredDossier}`,
     metaDescription: String(parsed.metaDescription || ''),
     focusKeyword,
     slug: String(parsed.slug || ''),
-    leadSummary: String(parsed.leadSummary || parsed.excerpt || ''),
+    leadSummary: leadSummaryStr,
     sections,
     suggestedTags,
     imageAltText: String(parsed.imageAltText || ''),
   });
 
-  if (sections.length > 0 || parsed.leadSummary) {
+  if (sections.length > 0 || leadSummaryStr) {
     parsed.articleHtml = composeLocalNewsBilaspurHtml({
-      leadSummary: String(parsed.leadSummary || parsed.excerpt || ''),
+      leadSummary: leadSummaryStr,
       keyFacts,
       statFigure: parsed.statFigure ? String(parsed.statFigure) : undefined,
       statCaption: parsed.statCaption ? String(parsed.statCaption) : undefined,
@@ -4077,6 +4570,7 @@ ${recoveredDossier}`,
       backgroundContext: parsed.backgroundContext
         ? String(parsed.backgroundContext)
         : undefined,
+      faqItems: parsedFaqs,
       channelName,
       sourceUrl: videoUrl,
     });
@@ -5436,6 +5930,9 @@ async function startServer() {
           const frameCredit = pureChan ? `वीडियो दृश्य: ${pureChan}` : 'वीडियो समाचार दृश्य';
           let chosenSourceLabel = 'video_frame';
           let chosenReason = '';
+          let preGeneratedCropBox: VisionCropBox | undefined;
+          let preGeneratedSubjectGravity: VisionSubjectGravity = 'upper';
+          let visionRejectedFrames = false;
 
           if (videoFrames.length > 0) {
             const visionPick = await pickBestVisualCandidateWithVision({
@@ -5454,6 +5951,8 @@ async function startServer() {
                 preGeneratedBuffer = picked.buffer;
                 preGeneratedCredit = frameCredit;
                 preGeneratedCropEdges = visionPick.cropEdges;
+                preGeneratedCropBox = visionPick.cropBox;
+                preGeneratedSubjectGravity = visionPick.subjectGravity;
                 preGeneratedPhotoKey = picked.photoKey;
                 chosenReason = visionPick.reason;
               }
@@ -5464,6 +5963,7 @@ async function startServer() {
               preGeneratedPhotoKey = videoFrames[0].photoKey;
               chosenReason = 'Selected primary in-video HD frame with safe edge crop.';
             } else {
+              visionRejectedFrames = true;
               logStep(
                 'nvidia_image_gen',
                 `In-video frames rejected by Vision (${visionPick.reason || 'text/logo slate'}) — falling back to deduplicated Wikimedia Commons...`
@@ -5483,10 +5983,12 @@ async function startServer() {
               preGeneratedBuffer = wikiPhoto.buffer;
               preGeneratedCredit = wikiPhoto.credit;
               preGeneratedCropEdges = false;
+              preGeneratedCropBox = wikiPhoto.cropBox;
+              preGeneratedSubjectGravity = wikiPhoto.subjectGravity || 'upper';
               preGeneratedPhotoKey = wikiPhoto.photoKey;
               chosenSourceLabel = 'wikimedia';
               chosenReason = wikiPhoto.visionReason || `Matched "${wikiPhoto.matchedQuery}"`;
-            } else if (videoFrames.length > 0) {
+            } else if (videoFrames.length > 0 && !visionRejectedFrames) {
               preGeneratedBuffer = videoFrames[0].buffer;
               preGeneratedCredit = frameCredit;
               preGeneratedCropEdges = true;
@@ -5510,6 +6012,8 @@ async function startServer() {
                 photoSource: chosenSourceLabel,
                 photoKey: preGeneratedPhotoKey,
                 cropEdges: preGeneratedCropEdges,
+                cropBox: preGeneratedCropBox,
+                subjectGravity: preGeneratedSubjectGravity,
                 visionReason: chosenReason,
                 imageBytes: preGeneratedBuffer.length,
                 credit: preGeneratedCredit,
@@ -5535,7 +6039,9 @@ async function startServer() {
           const edited = await createEditedFeaturedImage({
             videoId: selectedVideo.videoId,
             thumbnailUrl: selectedVideo.thumbnail,
-            headline: String(articleObj.headline || selectedVideo.title),
+            headline: String(
+              articleObj.bannerHeadline || articleObj.headline || selectedVideo.title
+            ),
             category: String(articleObj.suggestedCategory || 'बिलासपुर'),
             photoSearchQuery: String(articleObj.photoSearchQuery || ''),
             focusKeyword: String(articleObj.focusKeyword || ''),
@@ -5543,6 +6049,8 @@ async function startServer() {
             preGeneratedBuffer,
             preGeneratedCredit,
             preGeneratedCropEdges,
+            preGeneratedCropBox,
+            preGeneratedSubjectGravity,
             preGeneratedPhotoKey,
             photoCredit: preGeneratedCredit || selectedVideo.channelName,
             usedPhotoKeys: testUsedPhotoKeys,
@@ -5733,6 +6241,12 @@ async function startServer() {
         imageId: edited.imageId,
         imageUrl: edited.imageUrl,
         photoCredit: edited.photoCredit,
+        imageSource: edited.imageSource,
+        photoKey: edited.photoKey,
+        cropEdges: edited.cropEdges,
+        cropBox: edited.cropBox,
+        subjectGravity: edited.subjectGravity,
+        visionReason: edited.visionReason,
       });
     } catch (error) {
       const message =
@@ -6331,10 +6845,18 @@ async function startServer() {
 
   const PUBLISHED_LOG_FILE = path.resolve(__dirname, 'data', 'published-videos.json');
 
-  function loadServerPublishedLog(): Record<
-    string,
-    { postId: number; link: string; status: string; publishedAt: string; photoKey?: string }
-  > {
+  interface ServerPublishedRecord {
+    postId: number;
+    link: string;
+    status: string;
+    publishedAt: string;
+    photoKey?: string;
+    headline?: string;
+    slug?: string;
+    focusKeyword?: string;
+  }
+
+  function loadServerPublishedLog(): Record<string, ServerPublishedRecord> {
     try {
       if (!fs.existsSync(PUBLISHED_LOG_FILE)) return {};
       return JSON.parse(fs.readFileSync(PUBLISHED_LOG_FILE, 'utf8'));
@@ -6343,12 +6865,7 @@ async function startServer() {
     }
   }
 
-  function saveServerPublishedLog(
-    log: Record<
-      string,
-      { postId: number; link: string; status: string; publishedAt: string; photoKey?: string }
-    >
-  ) {
+  function saveServerPublishedLog(log: Record<string, ServerPublishedRecord>) {
     try {
       fs.mkdirSync(path.dirname(PUBLISHED_LOG_FILE), { recursive: true });
       fs.writeFileSync(PUBLISHED_LOG_FILE, JSON.stringify(log, null, 2));
@@ -6436,12 +6953,44 @@ async function startServer() {
       ...(runMode === 'publish' ? Object.keys(serverLog) : []),
     ]);
     const unskipped = candidates.filter((v) => !skipSet.has(v.videoId));
+
+    // Layer 1B: Pull recent live WordPress posts + recent 72h published-videos log for semantic deduplication
+    const wpRecentPosts = await fetchRecentWordPressPosts(
+      wpCredentials?.siteUrl || process.env.WP_SITE_URL,
+      35
+    );
+    const cutoffMs = Date.now() - 72 * 3600 * 1000;
+    const logRecentStories: RecentPublishedStoryRef[] = Object.values(serverLog)
+      .filter((entry) => {
+        const ts = Date.parse(entry.publishedAt || '');
+        return Number.isFinite(ts) ? ts >= cutoffMs : true;
+      })
+      .map((entry) => ({
+        title: entry.headline || entry.slug || entry.link.split('/').filter(Boolean).pop() || '',
+        slug: entry.slug || entry.link.split('/').filter(Boolean).pop() || '',
+        focusKeyword: entry.focusKeyword,
+        publishedAt: entry.publishedAt,
+      }))
+      .filter((r) => r.title.length > 4);
+
+    const seenRefSlugs = new Set<string>();
+    const recentPublishedStories: RecentPublishedStoryRef[] = [];
+    for (const ref of [...wpRecentPosts, ...logRecentStories]) {
+      const key = (ref.slug || ref.title).toLowerCase().trim();
+      if (!key || seenRefSlugs.has(key)) continue;
+      seenRefSlugs.add(key);
+      recentPublishedStories.push(ref);
+    }
+
     const freshVideos = await selectBestBilaspurStories(
       unskipped,
       limit,
-      cleanQuery
+      cleanQuery,
+      recentPublishedStories
     );
-    const skippedDuplicates = candidates.length - unskipped.length;
+    const skippedByVideoId = candidates.length - unskipped.length;
+    const skippedBySemanticDedupe = Math.max(0, Math.min(unskipped.length, limit) - freshVideos.length);
+    const skippedDuplicates = skippedByVideoId + skippedBySemanticDedupe;
 
     return {
       cleanQuery,
@@ -6450,6 +6999,7 @@ async function startServer() {
       freshVideos,
       skippedDuplicates,
       serverLog,
+      recentPublishedStories,
     };
   }
 
@@ -6517,7 +7067,10 @@ async function startServer() {
     cleanBannerTitle: string;
   }> {
     const { video, transcript, fullDesc } = params;
-    const fallbackTitle = enforcePureHindiText(video.title).slice(0, 58);
+    const fallbackTitle = truncateDevanagariWordsSafe(
+      enforcePureHindiText(video.title),
+      54
+    );
     const isGenericBulletin = isMultiNewsBulletinTitle(video.title, fullDesc);
     const haystack = `${video.title} ${fullDesc} ${transcript}`.toLowerCase();
     const isBilaspurDefault =
@@ -6596,9 +7149,12 @@ Return JSON with:
         bestAngle: enforcePureHindiText(
           parsed.bestAngle || video.bestAngle || 'मुख्य स्थानीय प्रभाव को प्रमुखता दें।'
         ),
-        cleanBannerTitle: enforcePureHindiText(
-          parsed.cleanBannerTitle || video.cleanBannerTitle || fallbackTitle
-        ).slice(0, 58),
+        cleanBannerTitle: truncateDevanagariWordsSafe(
+          enforcePureHindiText(
+            parsed.cleanBannerTitle || video.cleanBannerTitle || fallbackTitle
+          ),
+          54
+        ),
       };
     } catch {
       return {
@@ -6651,6 +7207,7 @@ Return JSON with:
       freshVideos,
       skippedDuplicates,
       serverLog,
+      recentPublishedStories = [],
     } = prepared;
 
     const targetLimit = Math.max(1, Math.min(10, Number(params.maxVideos) || 10));
@@ -6727,7 +7284,10 @@ Return JSON with:
                   title: st.headlineHint,
                   editorialScore: st.editorialScore,
                   bestAngle: st.bestAngle,
-                  cleanBannerTitle: st.headlineHint.slice(0, 58),
+                  cleanBannerTitle: truncateDevanagariWordsSafe(
+                    enforcePureHindiText(st.headlineHint),
+                    54
+                  ),
                   fullDescription: fullDesc,
                 },
                 transcript,
@@ -6762,10 +7322,30 @@ Return JSON with:
       }
     );
 
-    const allCandidateUnits = analyzedGroups
+    // Layer 3B: Post-transcript semantic deduplication (catches duplicate angles across bulletin splits & channels)
+    const sortedCandidateUnits = analyzedGroups
       .flat()
       .sort((a, b) => b.priorityScore - a.priorityScore);
-    const units = allCandidateUnits.slice(0, targetLimit);
+    const units: ExpandedWorkflowUnit[] = [];
+    for (const candidateUnit of sortedCandidateUnits) {
+      const unitSig = `${candidateUnit.video.title} ${candidateUnit.video.cleanBannerTitle || ''} ${candidateUnit.selectedStory?.summary || ''}`;
+      const dupPublished = recentPublishedStories.some((pub) =>
+        areStoriesLexicallyDuplicate(
+          unitSig,
+          `${pub.title} ${pub.slug || ''} ${pub.focusKeyword || ''}`
+        )
+      );
+      if (dupPublished) continue;
+      const dupInBatch = units.some((kept) =>
+        areStoriesLexicallyDuplicate(
+          unitSig,
+          `${kept.video.title} ${kept.video.cleanBannerTitle || ''} ${kept.selectedStory?.summary || ''}`
+        )
+      );
+      if (dupInBatch) continue;
+      units.push(candidateUnit);
+      if (units.length >= targetLimit) break;
+    }
 
     // STAGE 4: Parallel Full Article Generation (100% Pure Hindi + Rank Math SEO)
     options?.onStageChange?.(
@@ -6833,12 +7413,15 @@ Return JSON with:
       draft.featuredImageUrl = `https://i.ytimg.com/vi/${rawVideoId}/hq2.jpg`;
       if (!draft.article || !editFeaturedImage) return;
       try {
+        const polishedBannerHeadline =
+          (typeof draft.article.bannerHeadline === 'string' &&
+            draft.article.bannerHeadline.trim()) ||
+          draft.unit.video.cleanBannerTitle ||
+          String(draft.article.headline || draft.unit.video.title);
         const edited = await createEditedFeaturedImage({
           videoId: rawVideoId,
           thumbnailUrl: draft.unit.video.thumbnail,
-          headline:
-            draft.unit.video.cleanBannerTitle ||
-            String(draft.article.headline || draft.unit.video.title),
+          headline: polishedBannerHeadline,
           category: String(draft.article.suggestedCategory || 'बिलासपुर'),
           photoSearchQuery: draft.article.photoSearchQuery
             ? String(draft.article.photoSearchQuery)
@@ -6933,6 +7516,9 @@ Return JSON with:
         // Proceed without pre-fetched categories
       }
 
+      // Layer 6 Pre-Publish Dedupe Gate: track already-live + current-batch stories to guarantee ZERO repeated posts
+      const publishedStoriesTracker: RecentPublishedStoryRef[] = [...recentPublishedStories];
+
       // Post in reverse arranged order so Rank #1 receives the newest publish timestamp at the top of WordPress
       for (let idx = arrangedDrafts.length - 1; idx >= 0; idx--) {
         const draft = arrangedDrafts[idx];
@@ -6941,25 +7527,44 @@ Return JSON with:
           options?.onItemComplete?.(results[idx], idx);
           continue;
         }
+        const draftHeadline = String(article.headline || draft.unit.video.title);
+        const draftSlug = String(article.slug || '');
+        const draftKw = String(article.focusKeyword || '');
+        const draftSig = `${draftHeadline} ${draftSlug} ${draftKw}`;
+
+        const matchingExisting = publishedStoriesTracker.find(
+          (pub) =>
+            (draftSlug && pub.slug && draftSlug.toLowerCase() === pub.slug.toLowerCase()) ||
+            areStoriesLexicallyDuplicate(
+              draftSig,
+              `${pub.title} ${pub.slug || ''} ${pub.focusKeyword || ''}`
+            )
+        );
+        if (matchingExisting) {
+          results[idx].error = `Skipped duplicate story (already covered: "${matchingExisting.title.slice(0, 64)}")`;
+          options?.onItemComplete?.(results[idx], idx);
+          continue;
+        }
+
         try {
           const matchedCatIds = matchWordPressCategoryIds(
             wpCategories,
             String(article.suggestedCategory || ''),
-            String(article.headline || draft.unit.video.title)
+            draftHeadline
           );
           const published = await publishPostToWordPressSite({
             siteUrl: wpCredentials.siteUrl,
             username: wpCredentials.username,
             appPassword: wpCredentials.appPassword,
-            title: String(article.headline || draft.unit.video.title),
+            title: draftHeadline,
             content: String(article.articleHtml || ''),
             excerpt: String(article.excerpt || ''),
-            slug: String(article.slug || ''),
-            seoTitle: String(article.seoTitle || article.headline || ''),
+            slug: draftSlug,
+            seoTitle: String(article.seoTitle || draftHeadline),
             metaDescription: String(
               article.metaDescription || article.excerpt || ''
             ),
-            focusKeyword: String(article.focusKeyword || ''),
+            focusKeyword: draftKw,
             secondaryKeywords: Array.isArray(article.secondaryKeywords)
               ? (article.secondaryKeywords as string[])
               : [],
@@ -6988,13 +7593,23 @@ Return JSON with:
             status: published.status,
             featuredMediaId: published.featuredMediaId,
           };
+          const nowIso = new Date().toISOString();
           serverLog[draft.unit.dedupeKey] = {
             postId: published.id,
             link: published.link,
             status: published.status,
-            publishedAt: new Date().toISOString(),
+            publishedAt: nowIso,
             photoKey: draft.photoKey,
+            headline: draftHeadline,
+            slug: draftSlug,
+            focusKeyword: draftKw,
           };
+          publishedStoriesTracker.push({
+            title: draftHeadline,
+            slug: draftSlug,
+            focusKeyword: draftKw,
+            publishedAt: nowIso,
+          });
         } catch (err) {
           results[idx].error =
             err instanceof Error ? err.message : 'WordPress publish failed';
@@ -7349,6 +7964,43 @@ Return JSON with:
   });
 
   if (process.argv.includes('--autopilot') || process.env.AUTOPILOT_CLI === '1') {
+    const eventName = (process.env.GITHUB_EVENT_NAME || '').trim().toLowerCase();
+    const minIntervalMins = Math.max(
+      0,
+      Number(process.env.MIN_PUBLISH_INTERVAL_MINS || '0') || 0
+    );
+
+    // Smart Schedule Cooldown Gate: lets GitHub Actions trigger hourly (preventing 10-hour cron drops)
+    // while keeping actual publishing strictly on a ~2-hour cadence with zero wasted API quota.
+    // Manual workflow_dispatch and repository_dispatch ALWAYS bypass cooldown and run immediately.
+    if (eventName === 'schedule' && minIntervalMins > 0) {
+      const existingLog = loadServerPublishedLog();
+      let latestMs = 0;
+      for (const rec of Object.values(existingLog)) {
+        const ts = Date.parse(rec.publishedAt || '');
+        if (Number.isFinite(ts) && ts > latestMs) latestMs = ts;
+      }
+      if (latestMs > 0) {
+        const elapsedMins = Math.floor((Date.now() - latestMs) / 60_000);
+        if (elapsedMins < minIntervalMins) {
+          const msg = `[Bilaspur Autopilot] Cooldown active: last publish was ${elapsedMins} min ago (< ${minIntervalMins} min threshold). Skipping cleanly with zero API cost.`;
+          console.log(msg);
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          if (summaryPath) {
+            try {
+              fs.appendFileSync(
+                summaryPath,
+                `## Local News Bilaspur Autopilot — Cooldown Skip\n- Last publish was **${elapsedMins} minutes ago** (minimum interval: ${minIntervalMins} min).\n- Next hourly schedule slot will publish automatically.\n`
+              );
+            } catch {
+              // Ignore summary write errors
+            }
+          }
+          process.exit(0);
+        }
+      }
+    }
+
     const modeEnv = (process.env.AUTOPILOT_MODE || 'publish').trim().toLowerCase();
     const runMode: 'dry-run' | 'publish' = modeEnv === 'dry-run' ? 'dry-run' : 'publish';
     const rawStatus = (process.env.WP_STATUS || 'publish').trim().toLowerCase();
@@ -7377,7 +8029,7 @@ Return JSON with:
         : '24h';
 
     console.log(
-      `[Bilaspur Autopilot] Starting 6-stage pipeline (mode=${runMode}, status=${wpStatus}, timeframe=${ytTimeframe}, engine=${writerEngine}, maxVideos=${process.env.MAX_VIDEOS || '5'})`
+      `[Bilaspur Autopilot] Starting 6-layer pipeline (event=${eventName || 'cli'}, mode=${runMode}, status=${wpStatus}, timeframe=${ytTimeframe}, engine=${writerEngine}, maxVideos=${process.env.MAX_VIDEOS || '5'})`
     );
 
     const outcome = await executeWorkflowBatch(
